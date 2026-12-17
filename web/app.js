@@ -10,7 +10,7 @@ const PAL_DESTINO = {
   'Va a Zafarrancho (campamento)': '#1b9e77', 'Ingresa a Zafarrancho (regular)': '#0b6e4f', 'Hábil - no va / se queda': '#e6ab02',
   'No hábil - se queda': '#d95f02', 'Ya no vive en el campamento': '#b07aa1', 'No está en catastro': '#9c755f',
   'Por revisar (datos incompletos)': '#8d99ae', 'Quichiuto - hábil': '#2a9d8f', 'Quichiuto - salida autogestionada': '#e76f51',
-  'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'No tiene proyecto asociado': '#cccccc', 'Proyecto CNT': '#8e6bbf', 'Proyecto DS19': '#c77d3a', 'AVC': '#3d8fb0'};
+  'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'No tiene proyecto asociado': '#cccccc', 'Cupo reservado en Zafarrancho (en otro proyecto)': '#5b8def', 'Proyecto CNT': '#8e6bbf', 'Proyecto DS19': '#c77d3a', 'AVC': '#3d8fb0'};
 const PAL_PROY = {'Zafarrancho': '#4e79a7', 'Quichiuto': '#2a9d8f'};
 const PAL_CAMPS = ['#4e79a7', '#f28e2b', '#59a14f', '#b07aa1', '#e15759', '#76b7b2', '#edc948', '#9c755f', '#ff9da7', '#86bc86', '#bab0ac', '#1f77b4', '#d37295'];
 const ORDEN_ETAPAS = ['Regular', 'No está en catastro', 'Ya no vive', 'Vive - no hábil', 'Hábil - sin subsidio', 'Hábil - subsidio sin aplicar', 'Hábil - subsidio aplicado', 'Datos incompletos'];
@@ -128,6 +128,9 @@ function enrich(f) {
   f.conflicto = false;
   f.cupo = f.Proyecto === 'Zafarrancho' && /Va al Proyecto|Ingresa al Proyecto/.test(f.nodo) && f.es_hogar;
   f.destino = calcDestino(f.nodo, f.Proyecto, f.es_hogar);
+  // Vinculada a otro proyecto (CNT/DS19/AVC) pero hábil, en catastro, viviendo y sin subsidio aplicado: siempre tiene un cupo reservado en Zafarrancho
+  f.reserva = f.otro && f.es_hogar && f.En_Catastro === 'Sí' && f.Vive_Actualmente === 'Sí' && f.Habil === 'Sí' && f.Aplicado !== 'Sí';
+  if (f.reserva) f.destino = 'Cupo reservado en Zafarrancho (en otro proyecto)';
   f.conflicto = f.Va_Al_Proyecto === 'No' && f.cupo;   // dice que NO va, pero por subsidio aplicado / ingreso regular el cálculo le da cupo
   f.ocup = catOcup(f);
   f.campf = f.Campamento || 'Regulares (sin campamento)';
@@ -575,19 +578,20 @@ function viewProy() {
 function htmlZaf() {
   const z = FAM.filter(f => f.Proyecto === 'Zafarrancho' && f.es_hogar), camp = z.filter(f => f.Origen === 'Campamento');
   const cabida = param('Zafarrancho_Meta_Cupos', 142), pct = param('Zafarrancho_Pct_Meta_Campamentos', 0.5);
+  const reservas = FAM.filter(f => f.reserva).length;
   const cupos = z.filter(f => f.cupo).length, cc = camp.filter(f => f.cupo).length, metaC = Math.round(cabida * pct);
   const por = [...new Set(camp.map(f => f.campf))].map(n => {
     const a = camp.filter(f => f.campf === n); return {n, t: a.length, h: a.filter(f => f.Habil === 'Sí').length, nh: a.filter(f => f.Habil === 'No').length, c: a.filter(f => f.cupo).length, p: a.filter(f => f.Habil === 'Sí' && f.Aplicado !== 'Sí').length};
   }).sort((a, b) => b.t - a.t);
   const reg = z.filter(f => f.Origen === 'Regular');
   const sum = k => por.reduce((a, r) => a + r[k], 0);
-  const dest = {}; z.forEach(f => dest[f.destino] = (dest[f.destino] || 0) + 1);
+  const dest = {}; z.concat(FAM.filter(f => f.reserva)).forEach(f => dest[f.destino] = (dest[f.destino] || 0) + 1);
   const dmax = Math.max(1, ...Object.values(dest));
   return `<div class="kpis">
       <div class="kpi" style="border-color:var(--ok)"><b>${cupos} <small style="display:inline;font-size:15px">/ ${cabida}</small></b><span>Cupos del proyecto</span><div class="bar"><div style="width:${Math.min(100, 100 * cupos / cabida)}%"></div></div><small>${cabida - cupos >= 0 ? 'quedan ' + (cabida - cupos) + ' por completar' : 'sobran ' + (cupos - cabida)}</small></div>
       <div class="kpi" style="border-color:#4e79a7"><b>${cc} <small style="display:inline;font-size:15px">/ ${metaC}</small></b><span>Cupos desde campamentos</span><div class="bar"><div style="width:${Math.min(100, 100 * cc / Math.max(1, metaC))}%;background:#4e79a7"></div></div><small>meta ${Math.round(pct * 100)}%</small></div>
       ${kpi(reg.length, 'Familias regulares', 'ingresan al proyecto', '#0b6e4f')}
-      ${kpi(z.filter(f => /^Revisar/.test(f.nodo)).length, 'Por revisar', 'datos incompletos', '#8d99ae')}</div>
+      ${kpi(z.filter(f => /^Revisar/.test(f.nodo)).length, 'Por revisar', 'datos incompletos', '#8d99ae')}${reservas ? kpi(reservas, 'Cupos reservados', 'en otro proyecto (CNT, DS19, AVC), aparte de los ' + cabida, '#5b8def') : ''}</div>
     <h2 class="sec">Gráfico de migración</h2>
     <p class="note" style="margin:0 2px 6px">De dónde viene cada familia, en qué etapa del embudo está y dónde termina. Desliza el gráfico hacia el lado para verlo completo.</p>
     <div class="sk-wrap" id="sk"></div>
@@ -657,7 +661,7 @@ function listaFam() {
   const r = filtradas(), n = S.fam.n;
   $('#fcount').textContent = `${num(r.length)} de ${num(FAM.length)} registros`;
   $('#famList').innerHTML = r.slice(0, n).map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}">
-      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3 style="min-width:0">${esc(f.Nombre || '(sin nombre)')}</h3>${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo</span>' : ''}</div>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3 style="min-width:0">${esc(f.Nombre || '(sin nombre)')}</h3>${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo</span>' : f.reserva ? '<span class="badge" style="background:#e6eefc;color:#1d4ed8">cupo reservado</span>' : ''}</div>
       <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.proyLabel].filter(Boolean).map(esc).join(' · ')}</div>
       <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}${f.conflicto ? '<span class="badge" style="background:#fdeceb;color:#b42318">⚠ revisar: dice No pero tiene cupo</span>' : ''}</div></div>`).join('')
     + (r.length > n ? `<button class="btn sec block" data-act="mas">Ver más (${r.length - n} restantes)</button>` : '')
@@ -667,7 +671,7 @@ function openFam(id) {
   const f = FAM.find(x => x.ID_Jefe_Hogar === id); if (!f) return;
   const tel = [f.Telefono_1, f.Telefono_2].filter(Boolean).map(t => `<a href="tel:${esc(String(t).replace(/[^0-9+]/g, ''))}">${esc(t)}</a>`).join(' · ');
   openSheet(`<h2>${esc(f.Nombre || '(sin nombre)')}</h2>
-    <div class="row" style="margin:6px 0">${chipDestino(f.destino)}${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo en Zafarrancho</span>' : ''}</div>
+    <div class="row" style="margin:6px 0">${chipDestino(f.destino)}${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo en Zafarrancho</span>' : ''}${f.reserva ? '<span class="badge" style="background:#e6eefc;color:#1d4ed8">cupo reservado en Zafarrancho</span>' : ''}</div>
     <div class="note">${esc(f.ID_Jefe_Hogar)} · ${esc(f.campf)}${f.Sitio ? ' · sitio ' + esc(f.Sitio) : ''}</div>
     ${f.conflicto ? '<div class="alert bad">⚠ <b>Revisar:</b> figura «¿Va al proyecto?» = No, pero por su subsidio aplicado o ingreso regular el cálculo le da cupo en Zafarrancho.</div>' : ''}
     ${f.Alertas ? `<div class="alert">⚠ ${esc(f.Alertas)}</div>` : ''}
