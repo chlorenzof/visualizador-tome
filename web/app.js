@@ -9,7 +9,7 @@ const PAL_HABIL = {'Hábil': '#1b9e77', 'No hábil': '#d95f02', 'Sin determinar'
 const PAL_DESTINO = {
   'Va a Zafarrancho (campamento)': '#1b9e77', 'Ingresa a Zafarrancho (regular)': '#0b6e4f', 'Hábil - no va / se queda': '#e6ab02',
   'No hábil - se queda': '#d95f02', 'Ya no vive en el campamento': '#b07aa1', 'No está en catastro': '#9c755f',
-  'Por revisar (datos incompletos)': '#8d99ae', 'Quichiuto - hábil': '#2a9d8f', 'Quichiuto - cupo por asignar': '#e6ab02',
+  'Por revisar (datos incompletos)': '#8d99ae', 'Quichiuto - hábil': '#2a9d8f', 'Quichiuto - salida autogestionada': '#e76f51',
   'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'Sin proyecto asignado': '#cccccc'};
 const PAL_PROY = {'Zafarrancho': '#4e79a7', 'Quichiuto': '#2a9d8f'};
 const PAL_CAMPS = ['#4e79a7', '#f28e2b', '#59a14f', '#b07aa1', '#e15759', '#76b7b2', '#edc948', '#9c755f', '#ff9da7', '#86bc86', '#bab0ac', '#1f77b4', '#d37295'];
@@ -56,7 +56,7 @@ function calcNodo(f) {
 function calcDestino(nodo, proy, hogar) {
   if (proy === 'Quichiuto' && !hogar) return 'Quichiuto - sitio sin hogar';
   if (proy === 'Zafarrancho' && !hogar) return 'Zafarrancho - sitio sin hogar';
-  if (proy === 'Quichiuto') return /No Hábil/.test(nodo) ? 'Quichiuto - cupo por asignar' : /Hábil/.test(nodo) ? 'Quichiuto - hábil' : 'Por revisar (datos incompletos)';
+  if (proy === 'Quichiuto') return /No Hábil/.test(nodo) ? 'Quichiuto - salida autogestionada' : /Hábil/.test(nodo) ? 'Quichiuto - hábil' : 'Por revisar (datos incompletos)';
   if (proy === 'Zafarrancho') {
     if (/^Regular/.test(nodo)) return 'Ingresa a Zafarrancho (regular)';
     if (/Va al Proyecto/.test(nodo)) return 'Va a Zafarrancho (campamento)';
@@ -454,9 +454,9 @@ function sankeyQui(host) {
   const cond = f => f.es_hogar ? f.condicion : 'Sin hogar';
   const colO = {'Trabaja del mar': '#56B4E9', 'Pensionado/a': '#009E73', 'No trabaja en el mar': '#E69F00', 'Sede / bodega / taller': '#D55E00', 'Sin información': '#8d99ae'};
   const colC = {'Hábil': '#1b9e77', 'No hábil': '#d95f02', 'Sin determinar': '#8d99ae', 'Sin hogar': '#bab0ac'};
-  // Solo las familias hábiles van al proyecto; los cupos de las no hábiles quedan pendientes (aún sin definir quién los usará).
-  const fin = f => !f.es_hogar ? 'Sitios sin hogar' : f.Habil === 'Sí' ? 'Familias del proyecto' : f.Habil === 'No' ? 'Cupos por asignar' : 'Por revisar';
-  const colF = {'Familias del proyecto': '#2a9d8f', 'Cupos por asignar': '#e6ab02', 'Por revisar': '#8d99ae', 'Sitios sin hogar': '#bab0ac'};
+  // Solo las familias hábiles van al proyecto; las no hábiles toman la salida autogestionada.
+  const fin = f => !f.es_hogar ? 'Sitios sin hogar' : f.Habil === 'Sí' ? 'Familias del proyecto' : f.Habil === 'No' ? 'Salida autogestionada' : 'Por revisar';
+  const colF = {'Familias del proyecto': '#2a9d8f', 'Salida autogestionada': '#e76f51', 'Por revisar': '#8d99ae', 'Sitios sin hogar': '#bab0ac'};
   const has = (fn, k) => q.some(f => fn(f) === k);
   const L0 = Object.keys(colO).filter(k => has(f => f.ocup, k)).map(k => ({id: 'o:' + k, name: k, color: colO[k]}));
   const L1 = Object.keys(colC).filter(k => has(cond, k)).map(k => ({id: 'c:' + k, name: k, color: colC[k]}));
@@ -591,13 +591,13 @@ function htmlQui() {
   const cabida = param('Quichiuto_Cabida', 31), hab = hog.filter(f => f.Habil === 'Sí').length, nh = hog.filter(f => f.Habil === 'No').length;
   const pend = Math.max(0, cabida - hab);
   const lista = q.slice().sort((a, b) => (parseInt(a.Sitio) || 0) - (parseInt(b.Sitio) || 0));
-  return `<div class="alert" style="background:#e8f5f1;border-color:var(--teal)">Proyecto solo con familias de la caleta. Cabida: <b>${cabida}</b>. Las familias <b>no hábiles no van al proyecto</b>: sus cupos quedan <b>por asignar</b> hasta definir quién los usará.</div>
+  return `<div class="alert" style="background:#e8f5f1;border-color:var(--teal)">Proyecto con <b>${cabida} cupos</b>, solo para familias de la caleta. Las familias <b>no hábiles no van al proyecto</b>: toman la <b>salida autogestionada</b>.</div>
     <div class="kpis">
-      <div class="kpi" style="border-color:var(--ok)"><b>${hab} <small style="display:inline;font-size:15px">/ ${cabida}</small></b><span>Familias hábiles en el proyecto</span><div class="bar"><div style="width:${Math.min(100, 100 * hab / cabida)}%"></div></div><small>${hab > cabida ? 'sobran ' + (hab - cabida) : 'cabida de ' + cabida + ' hogares'}</small></div>
-      ${kpi(pend, 'Cupos por asignar', 'pendientes: sin definir quién los usará', '#e6ab02')}${kpi(nh, 'Familias no hábiles', 'no van al proyecto', '#d95f02')}${kpi(q.length - hog.length, 'Sitios sin hogar', 'bodega, sede, vacíos…', '#bab0ac')}</div>
+      <div class="kpi" style="border-color:var(--ok)"><b>${hab} <small style="display:inline;font-size:15px">/ ${cabida}</small></b><span>Cupos ocupados (hábiles)</span><div class="bar"><div style="width:${Math.min(100, 100 * hab / cabida)}%"></div></div><small>${hab > cabida ? 'sobran ' + (hab - cabida) : 'proyecto de ' + cabida + ' cupos'}</small></div>
+      ${kpi(pend, 'Cupos libres', 'del proyecto, aún sin ocupar', '#e6ab02')}${kpi(nh, 'Salida autogestionada', 'familias no hábiles', '#d95f02')}${kpi(q.length - hog.length, 'Sitios sin hogar', 'bodega, sede, vacíos…', '#bab0ac')}</div>
     <h2 class="sec">Mapa de sitios</h2><div id="mapaQui" class="mapproy"></div>
     <h2 class="sec">Gráfico de migración</h2>
-    <p class="note" style="margin:0 2px 6px">Ocupación de cada sitio → condición → resultado. Las familias no hábiles dejan su cupo por asignar. Desliza para verlo completo.</p>
+    <p class="note" style="margin:0 2px 6px">Ocupación de cada sitio → condición → resultado. Las familias no hábiles van a salida autogestionada. Desliza para verlo completo.</p>
     <div class="sk-wrap" id="sk"></div>
     <h2 class="sec">Sitios (${q.length})</h2>
     ${lista.map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}"><div class="row" style="justify-content:space-between"><h3>Sitio ${esc(f.Sitio || '?')} · ${esc(f.Nombre || '(sin nombre)')}</h3><span class="badge">${dot(f.es_hogar ? PAL_HABIL[f.condicion] : '#bab0ac')}${esc(f.es_hogar ? f.condicion : f.Tipo_Sitio)}</span></div><div class="sub">${[f.es_hogar ? null : f.Tipo_Sitio, f.ocup, f.Integrantes_Hogar != null ? f.Integrantes_Hogar + ' ocupantes' : null].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('')}`;
