@@ -10,12 +10,16 @@ const PAL_DESTINO = {
   'Va a Zafarrancho (campamento)': '#1b9e77', 'Ingresa a Zafarrancho (regular)': '#0b6e4f', 'Hábil - no va / se queda': '#e6ab02',
   'No hábil - se queda': '#d95f02', 'Ya no vive en el campamento': '#b07aa1', 'No está en catastro': '#9c755f',
   'Por revisar (datos incompletos)': '#8d99ae', 'Quichiuto - hábil': '#2a9d8f', 'Quichiuto - salida autogestionada': '#e76f51',
-  'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'No tiene proyecto asociado': '#cccccc'};
+  'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'No tiene proyecto asociado': '#cccccc', 'Proyecto CNT': '#8e6bbf', 'Proyecto DS19': '#c77d3a', 'AVC': '#3d8fb0'};
 const PAL_PROY = {'Zafarrancho': '#4e79a7', 'Quichiuto': '#2a9d8f'};
 const PAL_CAMPS = ['#4e79a7', '#f28e2b', '#59a14f', '#b07aa1', '#e15759', '#76b7b2', '#edc948', '#9c755f', '#ff9da7', '#86bc86', '#bab0ac', '#1f77b4', '#d37295'];
 const ORDEN_ETAPAS = ['Regular', 'No está en catastro', 'Ya no vive', 'Vive - no hábil', 'Hábil - sin subsidio', 'Hábil - subsidio sin aplicar', 'Hábil - subsidio aplicado', 'Datos incompletos'];
 const SIN_HOGAR = ['Vivienda', 'Vivienda deshabitada'];
 const LS_KEY = 'tome_datos_v1';
+// Programas a los que puede estar vinculada una persona (además de Zafarrancho y Quichiuto)
+const OTROS = {CNT: 'Proyecto CNT', DS19: 'Proyecto DS19', AVC: 'AVC'};
+const SIN_PROY = 'No tiene proyecto asociado';
+const OPC_PROY = [['Zafarrancho', 'Zafarrancho'], ['Quichiuto', 'Quichiuto'], ['CNT', OTROS.CNT], ['DS19', OTROS.DS19], ['AVC', OTROS.AVC], ['Sin proyecto', SIN_PROY]];
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -66,6 +70,7 @@ function calcDestino(nodo, proy, hogar) {
     if (/No Hábil/.test(nodo)) return 'No hábil - se queda';
     return 'Hábil - no va / se queda';
   }
+  if (OTROS[proy]) return OTROS[proy];
   return 'No tiene proyecto asociado';
 }
 function etapa(nodo) {
@@ -114,9 +119,11 @@ function enrich(f) {
   f.Proyecto = f.Proyecto || 'Sin proyecto';
   // Etiqueta de proyecto de la persona: si no tiene proyecto, o respondió que NO va al proyecto, no se muestra Zafarrancho/Quichiuto.
   // (El embudo y los totales del proyecto siguen usando f.Proyecto para saber de qué lista viene.)
-  f.sinProy = f.Proyecto === 'Sin proyecto' || f.Va_Al_Proyecto === 'No';
-  f.proyLabel = f.sinProy ? 'No tiene proyecto asociado' : f.Proyecto;
-  f.motivoSin = f.sinProy ? (f.Motivo_Sin_Proyecto || null) : null;
+  f.otro = !!OTROS[f.Proyecto];                              // vinculado a CNT / DS19 / AVC
+  const legado = OTROS[f.Motivo_Sin_Proyecto] ? f.Motivo_Sin_Proyecto : null;   // dato guardado con la versión anterior
+  f.sinProy = !f.otro && (f.Proyecto === 'Sin proyecto' || f.Va_Al_Proyecto === 'No');
+  f.proyLabel = f.otro ? OTROS[f.Proyecto] : f.sinProy ? (legado ? OTROS[legado] : SIN_PROY) : f.Proyecto;
+  f.motivoSin = null;
   f.nodo = calcNodo(f);
   f.conflicto = false;
   f.cupo = f.Proyecto === 'Zafarrancho' && /Va al Proyecto|Ingresa al Proyecto/.test(f.nodo) && f.es_hogar;
@@ -271,8 +278,7 @@ const SN = ['', 'Sí', 'No'];
 const specFam = () => [
   {k: 'Nombre', l: 'Nombre'}, {k: 'RUN', l: 'RUN'}, {k: 'Telefono_1', l: 'Teléfono 1', t: 'tel'}, {k: 'Telefono_2', l: 'Teléfono 2', t: 'tel'},
   {k: 'Campamento', l: 'Campamento', o: ['', ...[...new Set(CAMPS.map(c => c.Campamento))]]}, {k: 'Sitio', l: 'Sitio'},
-  {k: 'Proyecto', l: 'Proyecto', o: ['Zafarrancho', 'Quichiuto', ['Sin proyecto', 'No tiene proyecto asociado']]},
-  {k: 'Motivo_Sin_Proyecto', l: 'Si no tiene proyecto: motivo', o: ['', 'AVC', 'DS19', 'Sin vinculación']}, {k: 'Tipo_Sitio', l: 'Tipo de sitio', o: ['', ...new Set(FAM.map(f => f.Tipo_Sitio).filter(Boolean))]},
+  {k: 'Proyecto', l: 'Proyecto al que está vinculada', o: OPC_PROY}, {k: 'Tipo_Sitio', l: 'Tipo de sitio', o: ['', ...new Set(FAM.map(f => f.Tipo_Sitio).filter(Boolean))]},
   {k: 'En_Catastro', l: 'En catastro', o: SN}, {k: 'Vive_Actualmente', l: 'Vive actualmente', o: SN}, {k: 'Habil', l: 'Hábil', o: SN},
   {k: 'Subsidio', l: 'Con subsidio', o: SN}, {k: 'Aplicado', l: 'Subsidio aplicado', o: SN}, {k: 'Va_Al_Proyecto', l: '¿Va al proyecto?', o: SN},
   {k: 'Motivo_No_Habil', l: 'Motivo (si no es hábil)'}, {k: 'Integrantes_Hogar', l: 'Integrantes del hogar', t: 'num'},
@@ -640,7 +646,7 @@ function viewFam() {
   const opts = (arr, sel, ph) => `<option value="">${ph}</option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const F = S.fam, campsL = [...new Set(FAM.map(f => f.campf))].sort(), destL = [...new Set(FAM.map(f => f.destino))].sort();
   main.innerHTML = `<div class="sticky"><input type="search" id="fq" placeholder="🔎 Buscar por nombre, RUN, campamento o sitio" value="${esc(F.q)}" autocomplete="off">
-    <div class="filters"><select id="fp">${opts(['Zafarrancho', 'Quichiuto', 'No tiene proyecto asociado'], F.proy, 'Todos los proyectos')}</select><select id="fc">${opts(campsL, F.camp, 'Todos los campamentos')}</select>
+    <div class="filters"><select id="fp">${opts(['Zafarrancho', 'Quichiuto', OTROS.CNT, OTROS.DS19, OTROS.AVC, SIN_PROY], F.proy, 'Todos los proyectos')}</select><select id="fc">${opts(campsL, F.camp, 'Todos los campamentos')}</select>
     <select id="fd">${opts(destL, F.dest, 'Cualquier destino')}</select><select id="fh">${opts(['Hábil', 'No hábil', 'Sin determinar'], F.cond, 'Cualquier condición')}</select></div>
     <div class="note" id="fcount"></div></div><div id="famList"></div>`;
   const upd = () => { S.fam.q = $('#fq').value; S.fam.proy = $('#fp').value; S.fam.camp = $('#fc').value; S.fam.dest = $('#fd').value; S.fam.cond = $('#fh').value; S.fam.n = 40; listaFam(); };
@@ -652,7 +658,7 @@ function listaFam() {
   $('#fcount').textContent = `${num(r.length)} de ${num(FAM.length)} registros`;
   $('#famList').innerHTML = r.slice(0, n).map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}">
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3 style="min-width:0">${esc(f.Nombre || '(sin nombre)')}</h3>${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo</span>' : ''}</div>
-      <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.proyLabel + (f.motivoSin ? ' (' + f.motivoSin + ')' : '')].filter(Boolean).map(esc).join(' · ')}</div>
+      <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.proyLabel].filter(Boolean).map(esc).join(' · ')}</div>
       <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}${f.conflicto ? '<span class="badge" style="background:#fdeceb;color:#b42318">⚠ revisar: dice No pero tiene cupo</span>' : ''}</div></div>`).join('')
     + (r.length > n ? `<button class="btn sec block" data-act="mas">Ver más (${r.length - n} restantes)</button>` : '')
     + (!r.length ? '<div class="card empty">Sin resultados.</div>' : '');
@@ -669,8 +675,8 @@ function openFam(id) {
     <div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>
     <h2 class="sec">Familia</h2><div class="card">${dl([['RUN', esc(f.runf)], ['Nacionalidad', esc(f.Nacionalidad)], ['Edad', f.edad != null ? f.edad + ' años' : null], ['Estado civil', esc(f.Estado_Civil)],
       ['Integrantes del hogar', f.Integrantes_Hogar != null ? esc(f.Integrantes_Hogar) : null], ['Ocupación', esc([f.Ocupacion_Principal, f.Ocupacion_Secundaria].filter(Boolean).join(' / '))]])}</div>
-    <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', f.sinProy ? '<b>No tiene proyecto asociado</b>' : esc(f.Proyecto)], ['Motivo', f.sinProy ? esc(f.motivoSin || 'Sin vinculación / sin motivo registrado') : null],
-      ['Considerado en la lista de', f.sinProy && f.Proyecto !== 'Sin proyecto' ? esc(f.Proyecto) : null], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
+    <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', f.sinProy || f.otro ? '<b>' + esc(f.proyLabel) + '</b>' : esc(f.Proyecto)],
+      ['Considerado en la lista de', f.sinProy && f.Proyecto !== 'Sin proyecto' && !OTROS[f.Proyecto] ? esc(f.Proyecto) : null], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
       ['Hábil', f.Habil], ['Con subsidio', f.Subsidio], ['Subsidio aplicado', f.Aplicado], ['¿Va al proyecto?', f.Va_Al_Proyecto], ['Situación calculada', esc(f.nodo)]])}</div>
     ${f.Observaciones ? `<h2 class="sec">Observaciones</h2><div class="card">${esc(f.Observaciones)}</div>` : ''}
     <p class="note">Fuente: ${esc(f.Fuente_Dato || '—')}. Para corregir datos, edítalos en el Excel o en la app de escritorio.</p>`);
