@@ -171,6 +171,88 @@ async function leerExcel(file) {
   return {familias, campamentos, params, archivo: file.name, fecha: new Date().toISOString()};
 }
 
+
+// ------------------------------------------------------------------ sincronización cifrada (GitHub)
+// El Excel (ya leído) se cifra en el navegador con AES-256-GCM (clave derivada con PBKDF2) y se guarda en datos/base.enc.
+// Sin la clave el archivo es ilegible aunque el repositorio sea público. La clave y el token nunca se envían a ningún otro lugar.
+const REPO = 'chlorenzof/visualizador-tome', RUTA = 'datos/base.enc', RAW = `https://raw.githubusercontent.com/${REPO}/main/${RUTA}`;
+const K_TOK = 'tome_gh', K_PW = 'tome_clave';
+const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} return null; };
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function derivar(pw, salt) {
+  const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256'}, km, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+}
+async function cifrar(obj, pw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await derivar(pw, salt), new TextEncoder().encode(JSON.stringify(obj)));
+  return {v: 1, upd: new Date().toISOString(), salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(ct))};
+}
+async function descifrar(env, pw) {
+  try {
+    const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(env.iv)}, await derivar(pw, unb64(env.salt)), unb64(env.data));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { throw new Error('Clave incorrecta'); }
+}
+function dlg(titulo, texto, campos, ok) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'dlg';
+    d.innerHTML = `<form class="dlgbox"><h3>${esc(titulo)}</h3><p class="note">${texto}</p>${campos.map(c => c.type === 'checkbox'
+      ? `<label class="chk"><input type="checkbox" id="d_${c.id}" ${c.value ? 'checked' : ''}> ${esc(c.label)}</label>`
+      : `<label>${esc(c.label)}<input id="d_${c.id}" type="${c.type || 'text'}" value="${esc(c.value || '')}" autocomplete="off"></label>`).join('')}
+      <div class="row" style="margin-top:12px"><button class="btn" type="submit">${esc(ok)}</button><button class="btn sec" type="button" id="d_x">Cancelar</button></div></form>`;
+    document.body.appendChild(d);
+    const fin = v => { d.remove(); res(v); };
+    $('#d_x', d).onclick = () => fin(null);
+    $('form', d).onsubmit = e => { e.preventDefault(); const o = {}; campos.forEach(c => { const el = $('#d_' + c.id, d); o[c.id] = c.type === 'checkbox' ? el.checked : el.value.trim(); }); fin(o); };
+    setTimeout(() => { const f = $('input', d); if (f) f.focus(); }, 50);
+  });
+}
+async function sincronizar() {
+  let env;
+  try { const r = await fetch(RAW + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return 'sin'; env = await r.json(); } catch (e) { return 'offline'; }
+  if (DB && DB.rev === env.upd) return 'ok';
+  let pw = ls(K_PW), recordar = !!pw;
+  if (!pw) {
+    const r = await dlg('Datos actualizados', 'Hay una base de datos más reciente. Ingresa la <b>clave de los datos</b> para descifrarla en este dispositivo.',
+      [{id: 'pw', label: 'Clave de los datos', type: 'password'}, {id: 'rec', label: 'Recordar la clave en este dispositivo', type: 'checkbox', value: true}], 'Abrir');
+    if (!r || !r.pw) return 'cancel';
+    pw = r.pw; recordar = r.rec;
+  }
+  try {
+    const d = await descifrar(env, pw); d.rev = env.upd; DB = d; construir(); guardarLocal();
+    if (recordar) ls(K_PW, pw);
+    return 'nuevo';
+  } catch (e) { ls(K_PW, null); alert('La clave es incorrecta. Inténtalo de nuevo (Datos → Buscar actualizaciones).'); return 'error'; }
+}
+async function publicar() {
+  if (!DB) { alert('Primero carga el Excel.'); return false; }
+  const hay = !!ls(K_PW);
+  const campos = [{id: 'pw', label: 'Clave de los datos (mínimo 10 caracteres)', type: 'password', value: ls(K_PW) || ''}];
+  if (!hay) campos.push({id: 'pw2', label: 'Repite la clave', type: 'password'});
+  campos.push({id: 'tok', label: 'Token de GitHub', type: 'password', value: ls(K_TOK) || ''}, {id: 'rec', label: 'Recordar clave y token en este dispositivo', type: 'checkbox', value: true});
+  const r = await dlg('Subir cifrado a GitHub', 'Los datos se cifran aquí, en tu dispositivo, antes de subirse. <b>Guarda bien la clave: si la pierdes, no se pueden recuperar.</b>', campos, 'Cifrar y subir');
+  if (!r) return false;
+  if (r.pw.length < 10) { alert('La clave debe tener al menos 10 caracteres. Usa una frase fácil de recordar.'); return false; }
+  if (!hay && r.pw !== r.pw2) { alert('Las claves no coinciden.'); return false; }
+  if (!r.tok) { alert('Falta el token de GitHub (ver instrucciones en Datos).'); return false; }
+  const H = {Authorization: 'Bearer ' + r.tok, Accept: 'application/vnd.github+json'}, api = `https://api.github.com/repos/${REPO}/contents/${RUTA}`;
+  try {
+    DB.fecha = DB.fecha || new Date().toISOString();
+    const env = await cifrar(DB, r.pw);
+    let sha; const g = await fetch(api + '?ref=main&t=' + Date.now(), {headers: H});
+    if (g.status === 200) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error(g.status === 401 || g.status === 403 ? 'El token no es válido o no tiene permiso (Contents: lectura y escritura).' : 'GitHub respondió ' + g.status);
+    const p = await fetch(api, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'},
+      body: JSON.stringify({message: 'Actualizar datos cifrados', content: btoa(JSON.stringify(env)), branch: 'main', ...(sha ? {sha} : {})})});
+    if (!p.ok) throw new Error(p.status === 401 || p.status === 403 || p.status === 404 ? 'El token no tiene permiso para escribir en el repositorio.' : 'GitHub respondió ' + p.status);
+    DB.rev = env.upd; guardarLocal();
+    if (r.rec) { ls(K_TOK, r.tok); ls(K_PW, r.pw); }
+    alert('Listo. Los datos se subieron cifrados. Tus otros dispositivos los verán al abrir la app (puede tardar unos minutos).');
+    return true;
+  } catch (e) { alert('No se pudo subir.\n' + e.message); return false; }
+}
+
 // ------------------------------------------------------------------ utilidades UI
 function vaciarMapas() { MAPS.forEach(m => { try { m.remove(); } catch (e) {} }); MAPS = []; }
 function chipGestion(g) { return `<span class="badge">${dot(PAL_GESTION[g] || '#8d99ae')}${esc(g)}</span>`; }
@@ -178,7 +260,7 @@ function chipDestino(d) { return `<span class="badge">${dot(PAL_DESTINO[d] || '#
 function sinDatos() {
   return `<div class="card empty"><div class="big">📂</div><h3>Falta cargar tu base de datos</h3>
     <p>Para ver proyectos y familias, carga el archivo <b>Base_Datos_Tome.xlsx</b>. Se lee en este dispositivo y <b>no se sube a ningún servidor</b>.</p>
-    <button class="btn" data-act="cargar">Cargar base de datos</button></div>`;
+    <div class="row"><button class="btn" data-act="sync">☁️ Buscar datos actualizados</button><button class="btn sec" data-act="cargar">Cargar Excel</button></div></div>`;
 }
 function kpi(v, l, sub, color) { return `<div class="kpi" style="border-color:${color || 'var(--azul)'}"><b>${v}</b><span>${l}</span>${sub ? `<small>${sub}</small>` : ''}</div>`; }
 function dl(pairs) {
@@ -486,8 +568,11 @@ function viewDatos() {
   main.innerHTML = `<div class="card"><h3>Base de datos</h3>
     ${DB ? dl([['Archivo', esc(DB.archivo)], ['Cargado', new Date(DB.fecha).toLocaleString('es-CL')], ['Familias / sitios', num(DB.familias.length)], ['Campamentos', num(DB.campamentos.length)],
       ['Cabida Zafarrancho', num(param('Zafarrancho_Meta_Cupos', 142))], ['Cabida Quichiuto', num(param('Quichiuto_Cabida', 31))]]) : '<p class="note">Aún no hay base cargada en este dispositivo.</p>'}
-    <div class="row" style="margin-top:12px"><button class="btn" data-act="cargar">📂 ${DB ? 'Actualizar' : 'Cargar'} base de datos</button>${DB ? '<button class="btn warn" data-act="borrar">Quitar datos</button>' : ''}</div></div>
-  <div class="card"><h3>🔒 Privacidad</h3><p class="note">El Excel se lee <b>dentro de tu teléfono o computador</b>. No se sube a ningún servidor ni a GitHub. Los datos quedan guardados solo en este navegador; si lo borras o cambias de equipo, vuelve a cargar el archivo.</p></div>
+    <div class="row" style="margin-top:12px"><button class="btn" data-act="cargar">📂 ${DB ? 'Cargar Excel nuevo' : 'Cargar Excel'}</button><button class="btn sec" data-act="sync">🔄 Buscar actualizaciones</button></div>
+    ${DB ? '<div class="row" style="margin-top:8px"><button class="btn" style="background:var(--ok)" data-act="publicar">☁️ Subir cifrado a GitHub</button><button class="btn warn" data-act="borrar">Quitar datos</button></div>' : ''}</div>
+  <div class="card"><h3>☁️ Mantener todos tus dispositivos al día</h3><p class="note">1) Carga el Excel nuevo. 2) Toca «Subir cifrado a GitHub». 3) En los demás dispositivos, la app busca sola los datos nuevos al abrirse y te pide la clave una vez.</p>
+    <p class="note"><b>Token de GitHub (solo en el dispositivo que sube):</b> en GitHub → tu foto → Settings → Developer settings → Personal access tokens → <i>Fine-grained tokens</i> → Generate new. Repositorio: solo <b>visualizador-tome</b>; permiso <b>Contents: Read and write</b>. Cópialo y pégalo cuando la app lo pida.</p></div>
+  <div class="card"><h3>🔒 Privacidad</h3><p class="note">El Excel se lee <b>dentro de tu dispositivo</b>. Si usas la sincronización, a GitHub solo llega una versión <b>cifrada (AES-256)</b>: sin tu clave es ilegible. Los datos descifrados quedan solo en este navegador.</p></div>
   <div class="card"><h3>¿Cómo pasar el Excel al celular?</h3><p class="note">Súbelo a Drive o envíalo por correo/WhatsApp, ábrelo desde ahí y elige «Cargar base de datos». Usa siempre el archivo <b>Base_Datos_Tome.xlsx</b> más reciente de la app de escritorio.</p></div>
   <div class="card"><h3>Instalar como app</h3><p class="note">En Chrome (Android): menú ⋮ → «Instalar app» / «Añadir a pantalla de inicio». En iPhone (Safari): Compartir → «Añadir a pantalla de inicio».</p></div>
   <p class="note" style="text-align:center">Esta versión es de consulta. La edición de datos se hace en la app de escritorio (R).</p>`;
@@ -508,7 +593,7 @@ function vaciarMapasSheet() { const k = MAPS.filter(m => m._container && m._cont
 window.addEventListener('popstate', () => { if (sheetOpen) { sheetOpen = false; vaciarMapasSheet(); $('#sheet').hidden = true; $('#backdrop').hidden = true; } });
 
 // ------------------------------------------------------------------ eventos
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act, id = t.dataset.id, v = t.dataset.v;
   if (a === 'camp') openCamp(id);
@@ -521,7 +606,9 @@ document.addEventListener('click', e => {
   else if (a === 'mas') { S.fam.n += 40; listaFam(); }
   else if (a === 'verfam') { S.fam = {q: '', proy: '', camp: id, dest: '', cond: '', n: 40}; closeSheet(true); go('fam'); }
   else if (a === 'famdest') { S.fam = {q: '', proy: '', camp: '', dest: id, cond: '', n: 40}; go('fam'); }
-  else if (a === 'borrar') { if (confirm('¿Quitar los datos guardados en este dispositivo?')) { localStorage.removeItem(LS_KEY); DB = null; construir(); go('datos'); } }
+  else if (a === 'sync') { const r = await sincronizar(); if (r === 'nuevo') go(S.v); else if (r === 'ok') alert('Ya tienes los datos más recientes.'); else if (r === 'sin') alert('Todavía no hay datos subidos a GitHub.'); else if (r === 'offline') alert('Sin conexión.'); }
+  else if (a === 'publicar') { if (await publicar()) go('datos'); }
+  else if (a === 'borrar') { if (confirm('¿Quitar los datos guardados en este dispositivo?')) { localStorage.removeItem(LS_KEY); ls(K_PW, null); DB = null; construir(); go('datos'); } }
 });
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.v); });
 $('#btnDatos').addEventListener('click', () => go('datos'));
@@ -533,6 +620,8 @@ $('#fileInput').addEventListener('change', async e => {
     const d = await leerExcel(file); DB = d; construir();
     if (!guardarLocal()) alert('Se cargó, pero este navegador no permite guardar los datos: tendrás que cargar el archivo cada vez.');
     go(S.v === 'datos' ? 'camp' : S.v);
+    if (ls(K_TOK) && confirm('Excel cargado. ¿Subirlo cifrado a GitHub para tus otros dispositivos?')) { if (await publicar()) go(S.v); }
+    else alert('Excel cargado en este dispositivo. Para verlo en los demás, ve a Datos → «Subir cifrado a GitHub».');
   } catch (err) { alert('No pude leer el archivo.\n' + err.message); }
   e.target.value = '';
 });
@@ -545,5 +634,6 @@ $('#fileInput').addEventListener('change', async e => {
   } catch (e) { $('#view').innerHTML = '<div class="card empty">No pude cargar los datos base. Recarga la página.</div>'; return; }
   DB = cargarLocal(); construir();
   const v = location.hash.slice(1); go(VIEWS[v] ? v : 'camp', false);
+  sincronizar().then(r => { if (r === 'nuevo') go(S.v, false); });
   if ('serviceWorker' in navigator && /^https:|^http:\/\/localhost/.test(location.href)) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
