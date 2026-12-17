@@ -10,7 +10,7 @@ const PAL_DESTINO = {
   'Va a Zafarrancho (campamento)': '#1b9e77', 'Ingresa a Zafarrancho (regular)': '#0b6e4f', 'Hábil - no va / se queda': '#e6ab02',
   'No hábil - se queda': '#d95f02', 'Ya no vive en el campamento': '#b07aa1', 'No está en catastro': '#9c755f',
   'Por revisar (datos incompletos)': '#8d99ae', 'Quichiuto - hábil': '#2a9d8f', 'Quichiuto - salida autogestionada': '#e76f51',
-  'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'Sin proyecto asignado': '#cccccc'};
+  'Quichiuto - sitio sin hogar': '#bab0ac', 'Zafarrancho - sitio sin hogar': '#bab0ac', 'No tiene proyecto asociado': '#cccccc'};
 const PAL_PROY = {'Zafarrancho': '#4e79a7', 'Quichiuto': '#2a9d8f'};
 const PAL_CAMPS = ['#4e79a7', '#f28e2b', '#59a14f', '#b07aa1', '#e15759', '#76b7b2', '#edc948', '#9c755f', '#ff9da7', '#86bc86', '#bab0ac', '#1f77b4', '#d37295'];
 const ORDEN_ETAPAS = ['Regular', 'No está en catastro', 'Ya no vive', 'Vive - no hábil', 'Hábil - sin subsidio', 'Hábil - subsidio sin aplicar', 'Hábil - subsidio aplicado', 'Datos incompletos'];
@@ -66,7 +66,7 @@ function calcDestino(nodo, proy, hogar) {
     if (/No Hábil/.test(nodo)) return 'No hábil - se queda';
     return 'Hábil - no va / se queda';
   }
-  return 'Sin proyecto asignado';
+  return 'No tiene proyecto asociado';
 }
 function etapa(nodo) {
   if (/^Regular/.test(nodo)) return 'Regular';
@@ -112,9 +112,16 @@ function enrich(f) {
   f.es_hogar = !f.Tipo_Sitio || SIN_HOGAR.includes(f.Tipo_Sitio);
   f.condicion = f.Habil === 'Sí' ? 'Hábil' : f.Habil === 'No' ? 'No hábil' : 'Sin determinar';
   f.Proyecto = f.Proyecto || 'Sin proyecto';
+  // Etiqueta de proyecto de la persona: si no tiene proyecto, o respondió que NO va al proyecto, no se muestra Zafarrancho/Quichiuto.
+  // (El embudo y los totales del proyecto siguen usando f.Proyecto para saber de qué lista viene.)
+  f.sinProy = f.Proyecto === 'Sin proyecto' || f.Va_Al_Proyecto === 'No';
+  f.proyLabel = f.sinProy ? 'No tiene proyecto asociado' : f.Proyecto;
+  f.motivoSin = f.sinProy ? (f.Motivo_Sin_Proyecto || null) : null;
   f.nodo = calcNodo(f);
+  f.conflicto = false;
   f.cupo = f.Proyecto === 'Zafarrancho' && /Va al Proyecto|Ingresa al Proyecto/.test(f.nodo) && f.es_hogar;
   f.destino = calcDestino(f.nodo, f.Proyecto, f.es_hogar);
+  f.conflicto = f.Va_Al_Proyecto === 'No' && f.cupo;   // dice que NO va, pero por subsidio aplicado / ingreso regular el cálculo le da cupo
   f.ocup = catOcup(f);
   f.campf = f.Campamento || 'Regulares (sin campamento)';
   f.runf = fmtRun(f.RUN);
@@ -264,7 +271,8 @@ const SN = ['', 'Sí', 'No'];
 const specFam = () => [
   {k: 'Nombre', l: 'Nombre'}, {k: 'RUN', l: 'RUN'}, {k: 'Telefono_1', l: 'Teléfono 1', t: 'tel'}, {k: 'Telefono_2', l: 'Teléfono 2', t: 'tel'},
   {k: 'Campamento', l: 'Campamento', o: ['', ...[...new Set(CAMPS.map(c => c.Campamento))]]}, {k: 'Sitio', l: 'Sitio'},
-  {k: 'Proyecto', l: 'Proyecto', o: ['Zafarrancho', 'Quichiuto']}, {k: 'Tipo_Sitio', l: 'Tipo de sitio', o: ['', ...new Set(FAM.map(f => f.Tipo_Sitio).filter(Boolean))]},
+  {k: 'Proyecto', l: 'Proyecto', o: ['Zafarrancho', 'Quichiuto', ['Sin proyecto', 'No tiene proyecto asociado']]},
+  {k: 'Motivo_Sin_Proyecto', l: 'Si no tiene proyecto: motivo', o: ['', 'AVC', 'DS19', 'Sin vinculación']}, {k: 'Tipo_Sitio', l: 'Tipo de sitio', o: ['', ...new Set(FAM.map(f => f.Tipo_Sitio).filter(Boolean))]},
   {k: 'En_Catastro', l: 'En catastro', o: SN}, {k: 'Vive_Actualmente', l: 'Vive actualmente', o: SN}, {k: 'Habil', l: 'Hábil', o: SN},
   {k: 'Subsidio', l: 'Con subsidio', o: SN}, {k: 'Aplicado', l: 'Subsidio aplicado', o: SN}, {k: 'Va_Al_Proyecto', l: '¿Va al proyecto?', o: SN},
   {k: 'Motivo_No_Habil', l: 'Motivo (si no es hábil)'}, {k: 'Integrantes_Hogar', l: 'Integrantes del hogar', t: 'num'},
@@ -286,8 +294,10 @@ function formEditar(t, id) {
   if (!src) return;
   const spec = t === 'fam' ? specFam() : SPEC_CAMP;
   const campo = c => {
-    const v = src[c.k] == null ? '' : src[c.k];
-    if (c.o) { const o = c.o.includes(v) || v === '' ? c.o : [...c.o, v]; return `<label>${esc(c.l)}<select name="${c.k}">${o.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${x === '' ? '—' : esc(x)}</option>`).join('')}</select></label>`; }
+    let v = src[c.k] == null ? '' : src[c.k];
+    if (c.k === 'Proyecto' && v === '') v = 'Sin proyecto';
+    if (c.o) { const o = c.o.map(x => Array.isArray(x) ? x : [x, x === '' ? '—' : x]); if (v !== '' && !o.some(x => x[0] === v)) o.push([v, v]);
+      return `<label>${esc(c.l)}<select name="${c.k}">${o.map(x => `<option value="${esc(x[0])}" ${x[0] === v ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select></label>`; }
     if (c.t === 'area') return `<label>${esc(c.l)}<textarea name="${c.k}" rows="3">${esc(v)}</textarea></label>`;
     const ty = c.t === 'num' ? 'number" step="any" inputmode="decimal' : c.t === 'date' ? 'date' : c.t === 'tel' ? 'tel' : 'text';
     return `<label>${esc(c.l)}<input name="${c.k}" type="${ty}" value="${esc(c.t === 'date' ? String(v).slice(0, 10) : v)}"></label>`;
@@ -621,7 +631,7 @@ function mapaQui() {
 // ---- Familias
 function filtradas() {
   const F = S.fam, ws = norm(F.q).split(/\s+/).filter(Boolean);
-  return FAM.filter(f => (!F.proy || f.Proyecto === F.proy) && (!F.camp || f.campf === F.camp) && (!F.dest || f.destino === F.dest) && (!F.cond || f.condicion === F.cond) && ws.every(w => f.q.includes(w)))
+  return FAM.filter(f => (!F.proy || f.proyLabel === F.proy) && (!F.camp || f.campf === F.camp) && (!F.dest || f.destino === F.dest) && (!F.cond || f.condicion === F.cond) && ws.every(w => f.q.includes(w)))
     .sort((a, b) => (a.campf).localeCompare(b.campf) || ((parseInt(a.Sitio) || 9999) - (parseInt(b.Sitio) || 9999)) || norm(a.Nombre).localeCompare(norm(b.Nombre)));
 }
 function viewFam() {
@@ -630,7 +640,7 @@ function viewFam() {
   const opts = (arr, sel, ph) => `<option value="">${ph}</option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const F = S.fam, campsL = [...new Set(FAM.map(f => f.campf))].sort(), destL = [...new Set(FAM.map(f => f.destino))].sort();
   main.innerHTML = `<div class="sticky"><input type="search" id="fq" placeholder="🔎 Buscar por nombre, RUN, campamento o sitio" value="${esc(F.q)}" autocomplete="off">
-    <div class="filters"><select id="fp">${opts(['Zafarrancho', 'Quichiuto', 'Sin proyecto'], F.proy, 'Todos los proyectos')}</select><select id="fc">${opts(campsL, F.camp, 'Todos los campamentos')}</select>
+    <div class="filters"><select id="fp">${opts(['Zafarrancho', 'Quichiuto', 'No tiene proyecto asociado'], F.proy, 'Todos los proyectos')}</select><select id="fc">${opts(campsL, F.camp, 'Todos los campamentos')}</select>
     <select id="fd">${opts(destL, F.dest, 'Cualquier destino')}</select><select id="fh">${opts(['Hábil', 'No hábil', 'Sin determinar'], F.cond, 'Cualquier condición')}</select></div>
     <div class="note" id="fcount"></div></div><div id="famList"></div>`;
   const upd = () => { S.fam.q = $('#fq').value; S.fam.proy = $('#fp').value; S.fam.camp = $('#fc').value; S.fam.dest = $('#fd').value; S.fam.cond = $('#fh').value; S.fam.n = 40; listaFam(); };
@@ -642,8 +652,8 @@ function listaFam() {
   $('#fcount').textContent = `${num(r.length)} de ${num(FAM.length)} registros`;
   $('#famList').innerHTML = r.slice(0, n).map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}">
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3 style="min-width:0">${esc(f.Nombre || '(sin nombre)')}</h3>${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo</span>' : ''}</div>
-      <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.Proyecto !== 'Sin proyecto' ? f.Proyecto : null].filter(Boolean).map(esc).join(' · ')}</div>
-      <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}</div></div>`).join('')
+      <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.proyLabel + (f.motivoSin ? ' (' + f.motivoSin + ')' : '')].filter(Boolean).map(esc).join(' · ')}</div>
+      <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}${f.conflicto ? '<span class="badge" style="background:#fdeceb;color:#b42318">⚠ revisar: dice No pero tiene cupo</span>' : ''}</div></div>`).join('')
     + (r.length > n ? `<button class="btn sec block" data-act="mas">Ver más (${r.length - n} restantes)</button>` : '')
     + (!r.length ? '<div class="card empty">Sin resultados.</div>' : '');
 }
@@ -653,12 +663,14 @@ function openFam(id) {
   openSheet(`<h2>${esc(f.Nombre || '(sin nombre)')}</h2>
     <div class="row" style="margin:6px 0">${chipDestino(f.destino)}${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo en Zafarrancho</span>' : ''}</div>
     <div class="note">${esc(f.ID_Jefe_Hogar)} · ${esc(f.campf)}${f.Sitio ? ' · sitio ' + esc(f.Sitio) : ''}</div>
+    ${f.conflicto ? '<div class="alert bad">⚠ <b>Revisar:</b> figura «¿Va al proyecto?» = No, pero por su subsidio aplicado o ingreso regular el cálculo le da cupo en Zafarrancho.</div>' : ''}
     ${f.Alertas ? `<div class="alert">⚠ ${esc(f.Alertas)}</div>` : ''}
     ${f.Motivo_No_Habil ? `<div class="alert bad"><b>Motivo:</b> ${esc(f.Motivo_No_Habil)}</div>` : ''}
     <div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>
     <h2 class="sec">Familia</h2><div class="card">${dl([['RUN', esc(f.runf)], ['Nacionalidad', esc(f.Nacionalidad)], ['Edad', f.edad != null ? f.edad + ' años' : null], ['Estado civil', esc(f.Estado_Civil)],
       ['Integrantes del hogar', f.Integrantes_Hogar != null ? esc(f.Integrantes_Hogar) : null], ['Ocupación', esc([f.Ocupacion_Principal, f.Ocupacion_Secundaria].filter(Boolean).join(' / '))]])}</div>
-    <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', esc(f.Proyecto)], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
+    <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', f.sinProy ? '<b>No tiene proyecto asociado</b>' : esc(f.Proyecto)], ['Motivo', f.sinProy ? esc(f.motivoSin || 'Sin vinculación / sin motivo registrado') : null],
+      ['Considerado en la lista de', f.sinProy && f.Proyecto !== 'Sin proyecto' ? esc(f.Proyecto) : null], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
       ['Hábil', f.Habil], ['Con subsidio', f.Subsidio], ['Subsidio aplicado', f.Aplicado], ['¿Va al proyecto?', f.Va_Al_Proyecto], ['Situación calculada', esc(f.nodo)]])}</div>
     ${f.Observaciones ? `<h2 class="sec">Observaciones</h2><div class="card">${esc(f.Observaciones)}</div>` : ''}
     <p class="note">Fuente: ${esc(f.Fuente_Dato || '—')}. Para corregir datos, edítalos en el Excel o en la app de escritorio.</p>`);
