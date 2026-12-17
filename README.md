@@ -58,3 +58,10 @@ tests/smoke.R    prueba de humo (base temporal)
 ```bash
 Rscript tests/smoke.R
 ```
+
+## Versión web para el celular (GitHub Pages)
+
+Carpeta `web/`: visor móvil (Campamentos + mapa, Proyectos con gráfico migratorio de Zafarrancho y Quichiuto, Familias).
+Solo trae datos públicos (polígonos y campos del CNC). Los datos de familias se cargan desde tu `Base_Datos_Tome.xlsx`
+en el propio dispositivo y **no se suben a ningún servidor**. Es de consulta; la edición sigue en la app R.
+Enlace: https://chlorenzof.github.io/visualizador-tome/
