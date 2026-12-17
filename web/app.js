@@ -374,7 +374,7 @@ function tileLayers(map) {
   map._toggleBase = () => { if (map._base === 'sat') { map.removeLayer(sat); osm.addTo(map); map._base = 'osm'; } else { map.removeLayer(osm); sat.addTo(map); map._base = 'sat'; } return map._base; };
 }
 function nuevoMapa(el, center = [-36.61, -72.95], zoom = 12) {
-  const m = L.map(el, {zoomControl: false, attributionControl: true}).setView(center, zoom);
+  const m = L.map(el, {zoomControl: false, attributionControl: true, fadeAnimation: false, zoomAnimation: false, markerZoomAnimation: false}).setView(center, zoom);
   L.control.zoom({position: 'topright'}).addTo(m);
   tileLayers(m); MAPS.push(m);
   const Loc = L.Control.extend({onAdd() { const d = L.DomUtil.create('div', 'locbtn'); d.innerHTML = '📍'; d.title = 'Mi ubicación';
@@ -505,7 +505,7 @@ function viewCamp() {
       bounds.push(p.getBounds()); lab.push({ll: centro(c.cnc.coords), txt: c.Campamento});
       L.circleMarker(centro(c.cnc.coords), {radius: 7, color: '#fff', weight: 2, fillColor: col, fillOpacity: 1}).addTo(m).on('click', () => openCamp(c.Campamento));   // visible aunque el polígono sea pequeño
     });
-    if (bounds.length) m.fitBounds(bounds.reduce((a, b) => a.extend(b)), {padding: [30, 30]});
+    if (bounds.length) m.fitBounds(bounds.reduce((a, b) => a.extend(b)), {padding: [30, 30], animate: false});
     etiquetas(m, lab, 14);
     leyenda(m, DB ? GESTIONES.filter(g => lista.some(c => c.Gestion === g)).map(g => [PAL_GESTION[g], g]) : [['#8d99ae', 'Campamento (CNC)']]);
     const b = document.createElement('button'); b.className = 'chip'; b.textContent = '🛰 / 🗺 Fondo'; b.style.cssText = 'position:absolute;z-index:500;left:10px;top:10px';
@@ -541,7 +541,7 @@ function openCamp(name) {
       if (f) p.on('click', () => openFam(f.ID_Jefe_Hogar));
       bs.push(p.getBounds());
     });
-    if (bs.length) m.fitBounds(bs.reduce((a, b) => a.extend(b)), {padding: [20, 20], maxZoom: 19});
+    if (bs.length) m.fitBounds(bs.reduce((a, b) => a.extend(b)), {padding: [20, 20], maxZoom: 19, animate: false});
   }, 60);
 }
 
@@ -612,7 +612,7 @@ function mapaQui() {
     if (f) p.on('click', () => openFam(f.ID_Jefe_Hogar));
     bs.push(p.getBounds()); lab.push({ll: centro(s.coords), txt: s.Sitio});
   });
-  if (bs.length) m.fitBounds(bs.reduce((a, b) => a.extend(b)), {padding: [10, 10], maxZoom: 20});
+  if (bs.length) m.fitBounds(bs.reduce((a, b) => a.extend(b)), {padding: [10, 10], maxZoom: 20, animate: false});
   etiquetas(m, lab, 18);
   leyenda(m, [[PAL_HABIL['Hábil'], 'Hábil'], [PAL_HABIL['No hábil'], 'No hábil'], ['#bab0ac', 'Sin hogar'], ['#8d99ae', 'Sin determinar'], ['#ffffff', 'Sin familia']]);
 }
