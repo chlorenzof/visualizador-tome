@@ -1,0 +1,13 @@
+# ---- DATOS REALES: nunca al repositorio (contienen nombres y RUN de familias)
+/Base_Datos_Tome*.xlsx
+/respaldos_visualizador/
+/adjuntos_visualizador/
+/data/
+*.zip
+visualizador_log.txt
+~$*
+# ---- R / RStudio
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj
