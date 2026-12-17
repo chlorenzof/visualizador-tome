@@ -221,7 +221,7 @@ async function sincronizar() {
     pw = r.pw; recordar = r.rec;
   }
   try {
-    const d = await descifrar(env, pw); d.rev = env.upd; DB = d; construir(); guardarLocal();
+    const d = await descifrar(env, pw); d.rev = env.upd; PEND.forEach(e => aplicarEdicion(d, e)); DB = d; construir(); guardarLocal();
     if (recordar) ls(K_PW, pw);
     return 'nuevo';
   } catch (e) { ls(K_PW, null); alert('La clave es incorrecta. Inténtalo de nuevo (Datos → Buscar actualizaciones).'); return 'error'; }
@@ -246,11 +246,111 @@ async function publicar() {
     const p = await fetch(api, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'},
       body: JSON.stringify({message: 'Actualizar datos cifrados', content: btoa(JSON.stringify(env)), branch: 'main', ...(sha ? {sha} : {})})});
     if (!p.ok) throw new Error(p.status === 401 || p.status === 403 || p.status === 404 ? 'El token no tiene permiso para escribir en el repositorio.' : 'GitHub respondió ' + p.status);
-    DB.rev = env.upd; guardarLocal();
+    DB.rev = env.upd; PEND = []; guardarPend(); guardarLocal();
     if (r.rec) { ls(K_TOK, r.tok); ls(K_PW, r.pw); }
     alert('Listo. Los datos se subieron cifrados. Tus otros dispositivos los verán al abrir la app (puede tardar unos minutos).');
     return true;
   } catch (e) { alert('No se pudo subir.\n' + e.message); return false; }
+}
+
+
+// ------------------------------------------------------------------ edición
+// Cada edición se aplica en el dispositivo y queda en una lista de "pendientes". Al subir, se vuelve a aplicar sobre la
+// versión más reciente de GitHub (así no se pisan cambios hechos desde otro dispositivo en otros registros).
+const K_PEND = 'tome_pend';
+let PEND = []; try { PEND = JSON.parse(ls(K_PEND) || '[]'); } catch (e) { PEND = []; }
+const guardarPend = () => ls(K_PEND, PEND.length ? JSON.stringify(PEND) : null);
+const SN = ['', 'Sí', 'No'];
+const specFam = () => [
+  {k: 'Nombre', l: 'Nombre'}, {k: 'RUN', l: 'RUN'}, {k: 'Telefono_1', l: 'Teléfono 1', t: 'tel'}, {k: 'Telefono_2', l: 'Teléfono 2', t: 'tel'},
+  {k: 'Campamento', l: 'Campamento', o: ['', ...[...new Set(CAMPS.map(c => c.Campamento))]]}, {k: 'Sitio', l: 'Sitio'},
+  {k: 'Proyecto', l: 'Proyecto', o: ['Zafarrancho', 'Quichiuto']}, {k: 'Tipo_Sitio', l: 'Tipo de sitio', o: ['', ...new Set(FAM.map(f => f.Tipo_Sitio).filter(Boolean))]},
+  {k: 'En_Catastro', l: 'En catastro', o: SN}, {k: 'Vive_Actualmente', l: 'Vive actualmente', o: SN}, {k: 'Habil', l: 'Hábil', o: SN},
+  {k: 'Subsidio', l: 'Con subsidio', o: SN}, {k: 'Aplicado', l: 'Subsidio aplicado', o: SN}, {k: 'Va_Al_Proyecto', l: '¿Va al proyecto?', o: SN},
+  {k: 'Motivo_No_Habil', l: 'Motivo (si no es hábil)'}, {k: 'Integrantes_Hogar', l: 'Integrantes del hogar', t: 'num'},
+  {k: 'Ocupacion_Principal', l: 'Ocupación principal'}, {k: 'Ocupacion_Secundaria', l: 'Ocupación secundaria'}, {k: 'Observaciones', l: 'Observaciones', t: 'area'}, {k: 'Alertas', l: 'Alertas', t: 'area'}];
+const SPEC_CAMP = [
+  {k: 'Gestion', l: 'Decisión de gestión', o: GESTIONES}, {k: 'Motivo_Gestion', l: 'Por qué', t: 'area'}, {k: 'Unidad_Destino', l: 'Unidad a la que se deriva'},
+  {k: 'Responsable', l: 'Responsable'}, {k: 'Prioridad', l: 'Prioridad', o: ['', 'alta', 'media', 'baja']}, {k: 'Proxima_Accion', l: 'Próxima acción'}, {k: 'Fecha_Proxima_Accion', l: 'Fecha próxima acción', t: 'date'},
+  {k: 'Proyecto', l: 'Proyecto', o: ['', 'Zafarrancho', 'Quichiuto']}, {k: 'Situacion', l: 'Situación (ej. Desalojado)'},
+  {k: 'Propiedad', l: 'Tipo de propiedad'}, {k: 'Propietario', l: 'Propietario(s)', t: 'area'}, {k: 'Rol_Predio', l: 'Rol de avalúo'}, {k: 'Fuente_Datos', l: 'Fuente del dato'},
+  {k: 'Hogares_Catastro', l: 'Hogares catastro', t: 'num'}, {k: 'Hogares_Censo', l: 'Hogares censo', t: 'num'}, {k: 'Superficie_ha', l: 'Superficie (ha)', t: 'num'},
+  {k: 'Estrategia_Propia', l: 'Estrategia propia', o: ['', 'RELOCALIZACIÓN', 'RADICACIÓN']}, {k: 'Usar_CNC', l: '¿Considerar estrategia del CNC?', o: ['', 'Sí', 'No']}, {k: 'Observaciones', l: 'Observaciones', t: 'area'}];
+function aplicarEdicion(db, e) {
+  if (e.t === 'fam') { const f = db.familias.find(x => String(x.ID_Jefe_Hogar) === String(e.id)); if (f) Object.assign(f, e.c); }
+  else { let c = db.campamentos.find(x => x.Campamento === e.id); if (!c) { c = {Campamento: e.id}; db.campamentos.push(c); } Object.assign(c, e.c); }
+}
+function toast(m) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); }
+function formEditar(t, id) {
+  const src = t === 'fam' ? DB.familias.find(x => x.ID_Jefe_Hogar === id) : (DB.campamentos.find(x => x.Campamento === id) || {Campamento: id});
+  if (!src) return;
+  const spec = t === 'fam' ? specFam() : SPEC_CAMP;
+  const campo = c => {
+    const v = src[c.k] == null ? '' : src[c.k];
+    if (c.o) { const o = c.o.includes(v) || v === '' ? c.o : [...c.o, v]; return `<label>${esc(c.l)}<select name="${c.k}">${o.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${x === '' ? '—' : esc(x)}</option>`).join('')}</select></label>`; }
+    if (c.t === 'area') return `<label>${esc(c.l)}<textarea name="${c.k}" rows="3">${esc(v)}</textarea></label>`;
+    const ty = c.t === 'num' ? 'number" step="any" inputmode="decimal' : c.t === 'date' ? 'date' : c.t === 'tel' ? 'tel' : 'text';
+    return `<label>${esc(c.l)}<input name="${c.k}" type="${ty}" value="${esc(c.t === 'date' ? String(v).slice(0, 10) : v)}"></label>`;
+  };
+  openSheet(`<h2>✏️ Editar ${t === 'fam' ? esc(src.Nombre || 'registro') : esc(id)}</h2>
+    <form id="fedit" data-t="${t}" data-id="${esc(id)}" class="fedit">${spec.map(campo).join('')}
+    <div class="row" style="margin:14px 0 30px"><button class="btn" type="submit">💾 Guardar</button><button class="btn sec" type="button" data-act="canceledit" data-t="${t}" data-id="${esc(id)}">Cancelar</button></div></form>
+    <p class="note">Los cambios se guardan en este dispositivo y se suben cifrados para los demás.</p>`);
+}
+async function guardarEdicion(form) {
+  const t = form.dataset.t, id = form.dataset.id, src = t === 'fam' ? DB.familias.find(x => x.ID_Jefe_Hogar === id) : (DB.campamentos.find(x => x.Campamento === id) || {});
+  const spec = t === 'fam' ? specFam() : SPEC_CAMP, c = {};
+  spec.forEach(f => {
+    let v = form.elements[f.k].value.trim(); v = v === '' ? null : (f.t === 'num' ? Number(v.replace(',', '.')) : v);
+    if (f.t === 'num' && v != null && isNaN(v)) v = null;
+    const old = src[f.k] == null ? null : src[f.k];
+    if (String(v) !== String(old) && !(f.t === 'date' && old && String(old).slice(0, 10) === v)) c[f.k] = v;
+  });
+  if (!Object.keys(c).length) { toast('Sin cambios'); return t === 'fam' ? openFam(id) : openCamp(id); }
+  const e = {t, id, c, ts: new Date().toISOString()};
+  aplicarEdicion(DB, e); PEND.push(e); guardarPend(); guardarLocal(); construir();
+  const v = S.v; go(v, false); t === 'fam' ? openFam(id) : openCamp(id);
+  if (ls(K_TOK) && ls(K_PW)) { try { await subirEdiciones(ls(K_PW), ls(K_TOK)); toast('✔ Guardado y subido'); go(S.v, false); } catch (err) { toast('Guardado aquí; no se pudo subir: ' + err.message); go(S.v, false); } }
+  else toast('Guardado en este dispositivo. Falta subirlo (aviso arriba).');
+}
+async function subirEdiciones(pw, tok) {
+  const H = {Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json'}, api = `https://api.github.com/repos/${REPO}/contents/${RUTA}`;
+  for (let i = 0; i < 3; i++) {
+    let base = null, sha; const g = await fetch(api + '?ref=main&t=' + Date.now(), {headers: H});
+    if (g.status === 200) {
+      sha = (await g.json()).sha;
+      const bj = await (await fetch(`https://api.github.com/repos/${REPO}/git/blobs/${sha}`, {headers: H})).json();
+      base = await descifrar(JSON.parse(atob(bj.content.replace(/\s/g, ''))), pw);
+    } else if (g.status !== 404) throw new Error(g.status === 401 || g.status === 403 ? 'token sin permiso' : 'GitHub ' + g.status);
+    if (!base) base = JSON.parse(JSON.stringify(DB));
+    PEND.forEach(e => aplicarEdicion(base, e));
+    const env = await cifrar(base, pw);
+    const p = await fetch(api, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'}, body: JSON.stringify({message: 'Editar datos (app web)', content: btoa(JSON.stringify(env)), branch: 'main', ...(sha ? {sha} : {})})});
+    if (p.ok) { base.rev = env.upd; DB = base; PEND = []; guardarPend(); guardarLocal(); construir(); return true; }
+    if (p.status !== 409 && p.status !== 422) throw new Error(p.status === 401 || p.status === 403 || p.status === 404 ? 'token sin permiso de escritura' : 'GitHub ' + p.status);
+  }
+  throw new Error('se editó al mismo tiempo en otro lugar; reintenta');
+}
+async function subirPendientes() {
+  let pw = ls(K_PW), tok = ls(K_TOK);
+  if (!pw || !tok) {
+    const r = await dlg('Subir cambios', 'Ingresa la clave de los datos y el token de GitHub.', [{id: 'pw', label: 'Clave de los datos', type: 'password', value: pw || ''}, {id: 'tok', label: 'Token de GitHub', type: 'password', value: tok || ''}, {id: 'rec', label: 'Recordar en este dispositivo', type: 'checkbox', value: true}], 'Subir');
+    if (!r || !r.pw || !r.tok) return false; pw = r.pw; tok = r.tok; if (r.rec) { ls(K_PW, pw); ls(K_TOK, tok); }
+  }
+  try { await subirEdiciones(pw, tok); toast('✔ Cambios subidos'); return true; } catch (e) { alert('No se pudo subir.\n' + e.message); return false; }
+}
+function descargarCopia() {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(DB.familias), 'Familias');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(DB.campamentos), 'Campamentos');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Parametro', 'Valor'], ...Object.entries(DB.params || {})]), 'Parametros');
+  XLSX.writeFile(wb, 'Copia_Base_Datos_Tome.xlsx');
+}
+function barraPend() {
+  if (!PEND.length) return;
+  const d = document.createElement('div'); d.className = 'alert pendbar';
+  d.innerHTML = `✏️ <b>${PEND.length}</b> cambio(s) sin subir <button class="btn" style="padding:6px 12px;margin-left:8px" data-act="subirpend">Subir</button>`;
+  $('#view').prepend(d);
 }
 
 // ------------------------------------------------------------------ utilidades UI
@@ -283,7 +383,7 @@ function nuevoMapa(el, center = [-36.61, -72.95], zoom = 12) {
   let marca = null;
   m.on('locationfound', e => { if (marca) m.removeLayer(marca); marca = L.circleMarker(e.latlng, {radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1}).addTo(m); });
   m.on('locationerror', () => alert('No se pudo obtener tu ubicación. Revisa el permiso del navegador.'));
-  setTimeout(() => m.invalidateSize(), 150);
+  setTimeout(() => { try { if (m._container && m._container.isConnected) m.invalidateSize(); } catch (e) {} }, 150);
   return m;
 }
 function leyenda(map, items) {
@@ -375,6 +475,7 @@ function go(v, push = true) {
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $('#titulo').textContent = TITULOS[v][0]; $('#subtitulo').textContent = TITULOS[v][1];
   VIEWS[v]();
+  barraPend();
   if (push) history.replaceState({v}, '', '#' + v);
   window.scrollTo(0, 0);
 }
@@ -418,7 +519,7 @@ function openCamp(name) {
     <div class="row" style="margin:6px 0 4px">${DB ? chipGestion(c.Gestion) : ''}${c.Proyecto ? `<span class="badge">${dot(PAL_PROY[c.Proyecto] || '#999')}${esc(c.Proyecto)}</span>` : ''}${c.Situacion ? `<span class="badge" style="background:#fdeceb;color:#b42318">${esc(c.Situacion)}</span>` : ''}</div>
     <div class="note">${esc(c.Nombre_CNC || '')} · folio ${esc(c.Folio || '—')} · ${esc(c.Comuna || '')}</div>
     <div id="miniMap" class="mapmini"></div>
-    <div class="row" style="margin-bottom:6px">${gm ? `<a class="btn sec" href="${gm}" target="_blank" rel="noopener">📍 Cómo llegar</a>` : ''}${c.hogares ? `<button class="btn sec" data-act="verfam" data-id="${esc(c.Campamento)}">👨‍👩‍👧 Ver ${c.hogares} familias</button>` : ''}</div>
+    <div class="row" style="margin-bottom:6px">${gm ? `<a class="btn sec" href="${gm}" target="_blank" rel="noopener">📍 Cómo llegar</a>` : ''}${DB ? `<button class="btn sec" data-act="editcamp" data-id="${esc(c.Campamento)}">✏️ Editar</button>` : ''}${c.hogares ? `<button class="btn sec" data-act="verfam" data-id="${esc(c.Campamento)}">👨‍👩‍👧 Ver ${c.hogares} familias</button>` : ''}</div>
     ${c.alineacion && /Distinta/.test(c.alineacion) ? `<div class="alert">⚠ La estrategia del proyecto (${esc(c.estrProy)}) es distinta a la del CNC (${esc(c.Estrategia_CNC)}).</div>` : ''}
     <h2 class="sec">Gestión</h2><div class="card">${dl([['Decisión', DB ? esc(c.Gestion) : null], ['Por qué', esc(c.Motivo_Gestion)], ['Unidad a la que se deriva', esc(c.Unidad_Destino)], ['Responsable', esc(c.Responsable)],
       ['Prioridad', esc(c.Prioridad)], ['Próxima acción', esc(c.Proxima_Accion)], ['Fecha', esc(c.Fecha_Proxima_Accion)], ['Observaciones', esc(c.Observaciones)]])}</div>
@@ -428,7 +529,7 @@ function openCamp(name) {
     <h2 class="sec">Estrategia</h2><div class="card">${dl([['Según CNC', esc(c.Estrategia_CNC)], ['Estrategia propia', esc(c.Estrategia_Propia)], ['Del proyecto', esc(c.estrProy)], ['Alineación', esc(c.alineacion)], ['Estado CNC', esc(c.Estado_CNC)], ['Ingreso al catastro', esc(c.Ingreso_CNC)]])}</div>`;
   openSheet(html);
   setTimeout(() => {
-    const el = $('#miniMap'); if (!el) return;
+    const el = $('#miniMap'); if (!el || !el.isConnected || el._leaflet_id) return;
     const m = nuevoMapa(el, [c.Lat || -36.61, c.Lon || -72.95], 16); const bs = [];
     if (c.cnc) { const p = L.polygon(c.cnc.coords, {color: '#fff', weight: 3, dashArray: '6 4', fillColor: '#ffffff', fillOpacity: .08}).addTo(m); bs.push(p.getBounds()); }
     const fs = famPorSitio();
@@ -553,7 +654,7 @@ function openFam(id) {
     <div class="note">${esc(f.ID_Jefe_Hogar)} · ${esc(f.campf)}${f.Sitio ? ' · sitio ' + esc(f.Sitio) : ''}</div>
     ${f.Alertas ? `<div class="alert">⚠ ${esc(f.Alertas)}</div>` : ''}
     ${f.Motivo_No_Habil ? `<div class="alert bad"><b>Motivo:</b> ${esc(f.Motivo_No_Habil)}</div>` : ''}
-    ${tel ? `<div class="row" style="margin:8px 0"><span class="btn sec" style="padding:10px 14px">📞 ${tel}</span></div>` : ''}
+    <div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>
     <h2 class="sec">Familia</h2><div class="card">${dl([['RUN', esc(f.runf)], ['Nacionalidad', esc(f.Nacionalidad)], ['Edad', f.edad != null ? f.edad + ' años' : null], ['Estado civil', esc(f.Estado_Civil)],
       ['Integrantes del hogar', f.Integrantes_Hogar != null ? esc(f.Integrantes_Hogar) : null], ['Ocupación', esc([f.Ocupacion_Principal, f.Ocupacion_Secundaria].filter(Boolean).join(' / '))]])}</div>
     <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', esc(f.Proyecto)], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
@@ -569,6 +670,7 @@ function viewDatos() {
     ${DB ? dl([['Archivo', esc(DB.archivo)], ['Cargado', new Date(DB.fecha).toLocaleString('es-CL')], ['Familias / sitios', num(DB.familias.length)], ['Campamentos', num(DB.campamentos.length)],
       ['Cabida Zafarrancho', num(param('Zafarrancho_Meta_Cupos', 142))], ['Cabida Quichiuto', num(param('Quichiuto_Cabida', 31))]]) : '<p class="note">Aún no hay base cargada en este dispositivo.</p>'}
     <div class="row" style="margin-top:12px"><button class="btn" data-act="cargar">📂 ${DB ? 'Cargar Excel nuevo' : 'Cargar Excel'}</button><button class="btn sec" data-act="sync">🔄 Buscar actualizaciones</button></div>
+    ${DB ? '<div class="row" style="margin-top:8px"><button class="btn sec" data-act="copia">⬇ Copia .xlsx</button></div>' : ''}
     ${DB ? '<div class="row" style="margin-top:8px"><button class="btn" style="background:var(--ok)" data-act="publicar">☁️ Subir cifrado a GitHub</button><button class="btn warn" data-act="borrar">Quitar datos</button></div>' : ''}</div>
   <div class="card"><h3>☁️ Mantener todos tus dispositivos al día</h3><p class="note">1) Carga el Excel nuevo. 2) Toca «Subir cifrado a GitHub». 3) En los demás dispositivos, la app busca sola los datos nuevos al abrirse y te pide la clave una vez.</p>
     <p class="note"><b>Token de GitHub (solo en el dispositivo que sube):</b> en GitHub → tu foto → Settings → Developer settings → Personal access tokens → <i>Fine-grained tokens</i> → Generate new. Repositorio: solo <b>visualizador-tome</b>; permiso <b>Contents: Read and write</b>. Cópialo y pégalo cuando la app lo pida.</p></div>
@@ -606,18 +708,25 @@ document.addEventListener('click', async e => {
   else if (a === 'mas') { S.fam.n += 40; listaFam(); }
   else if (a === 'verfam') { S.fam = {q: '', proy: '', camp: id, dest: '', cond: '', n: 40}; closeSheet(true); go('fam'); }
   else if (a === 'famdest') { S.fam = {q: '', proy: '', camp: '', dest: id, cond: '', n: 40}; go('fam'); }
+  else if (a === 'editfam') formEditar('fam', id);
+  else if (a === 'editcamp') formEditar('camp', id);
+  else if (a === 'canceledit') { t.dataset.t === 'fam' ? openFam(id) : openCamp(id); }
+  else if (a === 'subirpend') { if (await subirPendientes()) go(S.v, false); }
+  else if (a === 'copia') descargarCopia();
   else if (a === 'sync') { const r = await sincronizar(); if (r === 'nuevo') go(S.v); else if (r === 'ok') alert('Ya tienes los datos más recientes.'); else if (r === 'sin') alert('Todavía no hay datos subidos a GitHub.'); else if (r === 'offline') alert('Sin conexión.'); }
   else if (a === 'publicar') { if (await publicar()) go('datos'); }
   else if (a === 'borrar') { if (confirm('¿Quitar los datos guardados en este dispositivo?')) { localStorage.removeItem(LS_KEY); ls(K_PW, null); DB = null; construir(); go('datos'); } }
 });
+document.addEventListener('submit', e => { if (e.target.id === 'fedit') { e.preventDefault(); guardarEdicion(e.target); } });
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.v); });
 $('#btnDatos').addEventListener('click', () => go('datos'));
 $('#sheetClose').addEventListener('click', () => closeSheet());
 $('#backdrop').addEventListener('click', () => closeSheet());
 $('#fileInput').addEventListener('change', async e => {
   const file = e.target.files[0]; if (!file) return;
+  if (PEND.length && !confirm(`Tienes ${PEND.length} cambio(s) sin subir que se perderán al cargar este Excel. ¿Continuar?`)) { e.target.value = ''; return; }
   try {
-    const d = await leerExcel(file); DB = d; construir();
+    const d = await leerExcel(file); DB = d; PEND = []; guardarPend(); construir();
     if (!guardarLocal()) alert('Se cargó, pero este navegador no permite guardar los datos: tendrás que cargar el archivo cada vez.');
     go(S.v === 'datos' ? 'camp' : S.v);
     if (ls(K_TOK) && confirm('Excel cargado. ¿Subirlo cifrado a GitHub para tus otros dispositivos?')) { if (await publicar()) go(S.v); }
