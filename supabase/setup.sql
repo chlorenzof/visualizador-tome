@@ -48,11 +48,15 @@ create policy sol_update on solicitudes for update
   using (es_admin()) with check (es_admin());
 
 -- La dirigenta solo puede marcar como vistas SUS respuestas.
+-- (si la API no concede permisos automáticamente) ver grants más abajo
 create or replace function marcar_vistas() returns void
 language sql security definer set search_path = public
 as $$ update solicitudes set visto = true where solicitante = auth.uid() and not visto $$;
 revoke all on function marcar_vistas() from public, anon;
 grant execute on function marcar_vistas() to authenticated;
+
+grant select on perfiles to authenticated;
+grant select, insert, update on solicitudes to authenticated;
 
 -- Asignar roles por correo (CAMBIAR los correos):
 insert into perfiles(user_id, rol)
