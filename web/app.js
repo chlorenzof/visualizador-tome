@@ -36,6 +36,8 @@ let DB = null;            // {familias, campamentos, params, archivo, fecha}
 let FAM = [];             // familias enriquecidas
 let CAMPS = [];           // campamentos enriquecidos
 let MAPS = [];            // mapas Leaflet vivos
+let ROL = null;                       // 'admin' (equipo SERVIU) | 'dir' (dirigenta, vista restringida)
+const esDir = () => ROL === 'dir';
 const S = {v: 'camp', campTab: 'lista', gest: 'all', proyTab: 'zaf', fam: {q: '', proy: '', camp: '', dest: '', cond: '', n: 40}};
 
 // ------------------------------------------------------------------ reglas (portadas de la app R)
@@ -176,8 +178,9 @@ function cleanCamp(o) {
   if (r.Folio != null) r.Folio = String(r.Folio);
   return r;
 }
-function guardarLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(DB)); return true; } catch (e) { return false; } }
-function cargarLocal() { try { const t = localStorage.getItem(LS_KEY); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+const lsKey = () => esDir() ? 'tome_dir_datos' : LS_KEY;
+function guardarLocal() { try { localStorage.setItem(lsKey(), JSON.stringify(DB)); return true; } catch (e) { return false; } }
+function cargarLocal() { try { const t = localStorage.getItem(lsKey()); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
 
 async function leerExcel(file) {
   const buf = await file.arrayBuffer();
@@ -221,16 +224,18 @@ function dlg(titulo, texto, campos, ok) {
     const d = document.createElement('div'); d.className = 'dlg';
     d.innerHTML = `<form class="dlgbox"><h3>${esc(titulo)}</h3><p class="note">${texto}</p>${campos.map(c => c.type === 'checkbox'
       ? `<label class="chk"><input type="checkbox" id="d_${c.id}" ${c.value ? 'checked' : ''}> ${esc(c.label)}</label>`
+      : c.type === 'area' ? `<label>${esc(c.label)}<textarea id="d_${c.id}" rows="4">${esc(c.value || '')}</textarea></label>`
       : `<label>${esc(c.label)}<input id="d_${c.id}" type="${c.type || 'text'}" value="${esc(c.value || '')}" autocomplete="off"></label>`).join('')}
       <div class="row" style="margin-top:12px"><button class="btn" type="submit">${esc(ok)}</button><button class="btn sec" type="button" id="d_x">Cancelar</button></div></form>`;
     document.body.appendChild(d);
     const fin = v => { d.remove(); res(v); };
     $('#d_x', d).onclick = () => fin(null);
     $('form', d).onsubmit = e => { e.preventDefault(); const o = {}; campos.forEach(c => { const el = $('#d_' + c.id, d); o[c.id] = c.type === 'checkbox' ? el.checked : el.value.trim(); }); fin(o); };
-    setTimeout(() => { const f = $('input', d); if (f) f.focus(); }, 50);
+    setTimeout(() => { const f = $('input, textarea', d); if (f) f.focus(); }, 50);
   });
 }
 async function sincronizar() {
+  if (esDir()) return 'ok';
   let env;
   try { const r = await fetch(RAW + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return 'sin'; env = await r.json(); } catch (e) { return 'offline'; }
   if (DB && DB.rev === env.upd) return 'ok';
@@ -267,7 +272,7 @@ async function publicar() {
     const p = await fetch(api, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'},
       body: JSON.stringify({message: 'Actualizar datos cifrados', content: btoa(JSON.stringify(env)), branch: 'main', ...(sha ? {sha} : {})})});
     if (!p.ok) throw new Error(p.status === 401 || p.status === 403 || p.status === 404 ? 'El token no tiene permiso para escribir en el repositorio.' : 'GitHub respondió ' + p.status);
-    DB.rev = env.upd; PEND = []; guardarPend(); guardarLocal();
+    DB.rev = env.upd; PEND = []; guardarPend(); guardarLocal(); if (typeof postSubida === 'function') postSubida();
     if (r.rec) { ls(K_TOK, r.tok); ls(K_PW, r.pw); }
     alert('Listo. Los datos se subieron cifrados. Tus otros dispositivos los verán al abrir la app (puede tardar unos minutos).');
     return true;
@@ -298,7 +303,7 @@ const SPEC_CAMP = [
   {k: 'Hogares_Catastro', l: 'Hogares catastro', t: 'num'}, {k: 'Hogares_Censo', l: 'Hogares censo', t: 'num'}, {k: 'Superficie_ha', l: 'Superficie (ha)', t: 'num'},
   {k: 'Estrategia_Propia', l: 'Estrategia propia', o: ['', 'RELOCALIZACIÓN', 'RADICACIÓN']}, {k: 'Usar_CNC', l: '¿Considerar estrategia del CNC?', o: ['', 'Sí', 'No']}, {k: 'Observaciones', l: 'Observaciones', t: 'area'}];
 function aplicarEdicion(db, e) {
-  if (e.t === 'fam') { const f = db.familias.find(x => String(x.ID_Jefe_Hogar) === String(e.id)); if (f) Object.assign(f, e.c); }
+  if (e.t === 'fam') { const f = db.familias.find(x => String(x.ID_Jefe_Hogar) === String(e.id)); if (f) Object.assign(f, e.c); else if (e.nuevo) db.familias.push({ID_Jefe_Hogar: e.id, ...e.c}); }
   else { let c = db.campamentos.find(x => x.Campamento === e.id); if (!c) { c = {Campamento: e.id}; db.campamentos.push(c); } Object.assign(c, e.c); }
 }
 function toast(m) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); }
@@ -349,7 +354,7 @@ async function subirEdiciones(pw, tok) {
     PEND.forEach(e => aplicarEdicion(base, e));
     const env = await cifrar(base, pw);
     const p = await fetch(api, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'}, body: JSON.stringify({message: 'Editar datos (app web)', content: btoa(JSON.stringify(env)), branch: 'main', ...(sha ? {sha} : {})})});
-    if (p.ok) { base.rev = env.upd; DB = base; PEND = []; guardarPend(); guardarLocal(); construir(); return true; }
+    if (p.ok) { base.rev = env.upd; DB = base; PEND = []; guardarPend(); guardarLocal(); construir(); if (typeof postSubida === 'function') postSubida(); return true; }
     if (p.status !== 409 && p.status !== 422) throw new Error(p.status === 401 || p.status === 403 || p.status === 404 ? 'token sin permiso de escritura' : 'GitHub ' + p.status);
   }
   throw new Error('se editó al mismo tiempo en otro lugar; reintenta');
@@ -492,14 +497,17 @@ function sankeyQui(host) {
 }
 
 // ------------------------------------------------------------------ VISTAS
-const VIEWS = {camp: viewCamp, proy: viewProy, fam: viewFam, datos: viewDatos};
-const TITULOS = {camp: ['Campamentos', 'Comuna de Tomé'], proy: ['Proyectos', 'Zafarrancho · Caleta Quichiuto'], fam: ['Familias', 'Datos de las familias'], datos: ['Datos', 'Cargar y actualizar']};
+const VIEWS = {camp: viewCamp, proy: viewProy, fam: viewFam, sol: viewSol, datos: viewDatos};
+const TITULOS = {camp: ['Campamentos', 'Comuna de Tomé'], proy: ['Proyectos', 'Zafarrancho · Caleta Quichiuto'], fam: ['Familias', 'Datos de las familias'], sol: ['Solicitudes', 'Ingreso de familias'], datos: ['Datos', 'Cargar y actualizar']};
+const TITULOS_DIR = {camp: ['Campamentos', 'Comuna de Tomé'], proy: ['Zafarrancho', 'Proyecto habitacional'], fam: ['Familias', 'Inscritas en Zafarrancho'], sol: ['Solicitudes', 'Ingreso de familias nuevas'], datos: ['Mi cuenta', 'Comité Los Pinos']};
 function go(v, push = true) {
   S.v = v; vaciarMapas(); closeSheet(true);
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  $('#titulo').textContent = TITULOS[v][0]; $('#subtitulo').textContent = TITULOS[v][1];
+  const T = (esDir() ? TITULOS_DIR : TITULOS)[v]; $('#titulo').textContent = T[0]; $('#subtitulo').textContent = T[1];
+  document.body.classList.toggle('dirmode', esDir());
   VIEWS[v]();
-  barraPend();
+  if (!esDir()) barraPend();
+  if (!document.body.classList.contains('gate')) { const mv = $('#view'); if (mv && !$('.mapbox', mv)) mv.insertAdjacentHTML('beforeend', '<div class="pie"><img src="banner.png" alt="Trabajando para usted"></div>'); }
   if (push) history.replaceState({v}, '', '#' + v);
   window.scrollTo(0, 0);
 }
@@ -511,10 +519,10 @@ function viewCamp() {
   const conteo = g => CAMPS.filter(c => c.Gestion === g).length;
   let h = `<div class="seg"><button data-act="ctab" data-v="lista" class="${S.campTab === 'lista' ? 'on' : ''}">☰ Lista</button><button data-act="ctab" data-v="mapa" class="${S.campTab === 'mapa' ? 'on' : ''}">🗺 Mapa</button></div>`;
   if (!DB) h += `<div class="alert">Estás viendo solo los datos públicos del catastro (CNC). <a href="#datos" data-act="irdatos"><b>Carga tu base</b></a> para ver gestión, proyectos y familias.</div>`;
-  else h += `<div class="chips"><button class="chip ${S.gest === 'all' ? 'on' : ''}" data-act="gest" data-v="all">Todos<span class="n">${CAMPS.length}</span></button>${GESTIONES.filter(g => conteo(g)).map(g => `<button class="chip ${S.gest === g ? 'on' : ''}" data-act="gest" data-v="${esc(g)}">${esc(g)}<span class="n">${conteo(g)}</span></button>`).join('')}</div>`;
+  else if (!esDir()) h += `<div class="chips"><button class="chip ${S.gest === 'all' ? 'on' : ''}" data-act="gest" data-v="all">Todos<span class="n">${CAMPS.length}</span></button>${GESTIONES.filter(g => conteo(g)).map(g => `<button class="chip ${S.gest === g ? 'on' : ''}" data-act="gest" data-v="${esc(g)}">${esc(g)}<span class="n">${conteo(g)}</span></button>`).join('')}</div>`;
   if (S.campTab === 'lista') {
     h += lista.map(c => `<div class="card tap" data-act="camp" data-id="${esc(c.Campamento)}">
-      <div class="row" style="justify-content:space-between"><h3>${esc(c.Campamento)}</h3>${DB ? chipGestion(c.Gestion) : ''}</div>
+      <div class="row" style="justify-content:space-between"><h3>${esc(c.Campamento)}</h3>${DB && !esDir() ? chipGestion(c.Gestion) : ''}</div>
       <div class="sub">${[c.Comuna, c.hogares ? c.hogares + ' hogares en la base' : (c.Hogares_Catastro != null ? c.Hogares_Catastro + ' hogares (catastro CNC)' : null), c.Propiedad ? 'Terreno ' + c.Propiedad.toLowerCase() : null].filter(Boolean).map(esc).join(' · ')}</div>
       <div class="row" style="margin-top:8px">${c.Proyecto ? `<span class="badge">${dot(PAL_PROY[c.Proyecto] || '#999')}${esc(c.Proyecto)}</span>` : ''}${c.Situacion ? `<span class="badge" style="background:#fdeceb;color:#b42318">${esc(c.Situacion)}</span>` : ''}${c.alineacion && /Distinta/.test(c.alineacion) ? '<span class="badge" style="background:#fff7e0">⚠ Estrategia distinta al CNC</span>' : ''}</div></div>`).join('') || '<div class="card empty">Ningún campamento con ese filtro.</div>';
     main.innerHTML = h;
@@ -523,7 +531,7 @@ function viewCamp() {
     main.innerHTML = h;
     const m = nuevoMapa('mapaCamp'); const lab = []; const bounds = [];
     lista.forEach(c => { if (!c.cnc) return;
-      const col = PAL_GESTION[c.Gestion];
+      const col = esDir() ? (PAL_PROY[c.Proyecto] || '#8d99ae') : PAL_GESTION[c.Gestion];
       const p = L.polygon(c.cnc.coords, {color: '#fff', weight: 2.5, fillColor: col, fillOpacity: .6}).addTo(m);
       p.on('click', () => openCamp(c.Campamento)); p.bindTooltip(c.Campamento, {sticky: true});
       bounds.push(p.getBounds()); lab.push({ll: centro(c.cnc.coords), txt: c.Campamento});
@@ -531,7 +539,7 @@ function viewCamp() {
     });
     if (bounds.length) m.fitBounds(bounds.reduce((a, b) => a.extend(b)), {padding: [30, 30], animate: false});
     etiquetas(m, lab, 14);
-    leyenda(m, DB ? GESTIONES.filter(g => lista.some(c => c.Gestion === g)).map(g => [PAL_GESTION[g], g]) : [['#8d99ae', 'Campamento (CNC)']]);
+    leyenda(m, esDir() ? [[PAL_PROY.Zafarrancho, 'Proyecto Zafarrancho'], ['#8d99ae', 'Sin proyecto']] : DB ? GESTIONES.filter(g => lista.some(c => c.Gestion === g)).map(g => [PAL_GESTION[g], g]) : [['#8d99ae', 'Campamento (CNC)']]);
     const b = document.createElement('button'); b.className = 'chip'; b.textContent = '🛰 / 🗺 Fondo'; b.style.cssText = 'position:absolute;z-index:500;left:10px;top:10px';
     b.onclick = () => m._toggleBase(); $('#mapaCamp').appendChild(b);
   }
@@ -540,17 +548,17 @@ function openCamp(name) {
   const c = CAMPS.find(x => x.Campamento === name); if (!c) return;
   const gm = (c.Lat && c.Lon) ? `https://www.google.com/maps?q=${c.Lat},${c.Lon}` : null;
   const html = `<h2>${esc(c.Campamento)}</h2>
-    <div class="row" style="margin:6px 0 4px">${DB ? chipGestion(c.Gestion) : ''}${c.Proyecto ? `<span class="badge">${dot(PAL_PROY[c.Proyecto] || '#999')}${esc(c.Proyecto)}</span>` : ''}${c.Situacion ? `<span class="badge" style="background:#fdeceb;color:#b42318">${esc(c.Situacion)}</span>` : ''}</div>
+    <div class="row" style="margin:6px 0 4px">${DB && !esDir() ? chipGestion(c.Gestion) : ''}${c.Proyecto ? `<span class="badge">${dot(PAL_PROY[c.Proyecto] || '#999')}${esc(c.Proyecto)}</span>` : ''}${c.Situacion ? `<span class="badge" style="background:#fdeceb;color:#b42318">${esc(c.Situacion)}</span>` : ''}</div>
     <div class="note">${esc(c.Nombre_CNC || '')} · folio ${esc(c.Folio || '—')} · ${esc(c.Comuna || '')}</div>
     <div id="miniMap" class="mapmini"></div>
-    <div class="row" style="margin-bottom:6px">${gm ? `<a class="btn sec" href="${gm}" target="_blank" rel="noopener">📍 Cómo llegar</a>` : ''}${DB ? `<button class="btn sec" data-act="editcamp" data-id="${esc(c.Campamento)}">✏️ Editar</button>` : ''}${c.hogares ? `<button class="btn sec" data-act="verfam" data-id="${esc(c.Campamento)}">👨‍👩‍👧 Ver ${c.hogares} familias</button>` : ''}</div>
+    <div class="row" style="margin-bottom:6px">${gm ? `<a class="btn sec" href="${gm}" target="_blank" rel="noopener">📍 Cómo llegar</a>` : ''}${DB && !esDir() ? `<button class="btn sec" data-act="editcamp" data-id="${esc(c.Campamento)}">✏️ Editar</button>` : ''}${c.hogares ? `<button class="btn sec" data-act="verfam" data-id="${esc(c.Campamento)}">👨‍👩‍👧 Ver ${c.hogares} familias</button>` : ''}</div>
     ${c.alineacion && /Distinta/.test(c.alineacion) ? `<div class="alert">⚠ La estrategia del proyecto (${esc(c.estrProy)}) es distinta a la del CNC (${esc(c.Estrategia_CNC)}).</div>` : ''}
-    <h2 class="sec">Gestión</h2><div class="card">${dl([['Decisión', DB ? esc(c.Gestion) : null], ['Por qué', esc(c.Motivo_Gestion)], ['Unidad a la que se deriva', esc(c.Unidad_Destino)], ['Responsable', esc(c.Responsable)],
-      ['Prioridad', esc(c.Prioridad)], ['Próxima acción', esc(c.Proxima_Accion)], ['Fecha', esc(c.Fecha_Proxima_Accion)], ['Observaciones', esc(c.Observaciones)]])}</div>
+    ${esDir() ? '' : `<h2 class="sec">Gestión</h2><div class="card">${dl([['Decisión', DB ? esc(c.Gestion) : null], ['Por qué', esc(c.Motivo_Gestion)], ['Unidad a la que se deriva', esc(c.Unidad_Destino)], ['Responsable', esc(c.Responsable)],
+      ['Prioridad', esc(c.Prioridad)], ['Próxima acción', esc(c.Proxima_Accion)], ['Fecha', esc(c.Fecha_Proxima_Accion)], ['Observaciones', esc(c.Observaciones)]])}</div>`}
     <h2 class="sec">Terreno y propietario</h2><div class="card">${dl([['Tipo de propiedad', esc(c.Propiedad)], ['Propietario(s)', esc(c.Propietario)], ['Rol de avalúo', esc(c.Rol_Predio)], ['Fuente del dato', esc(c.Fuente_Datos)], ['Superficie', c.Superficie_ha != null ? num(c.Superficie_ha) + ' ha' : null]])}</div>
     <h2 class="sec">Cifras</h2><div class="card">${dl([['Hogares según catastro CNC', num(c.Hogares_Catastro)], ['Hogares según censo CNC', num(c.Hogares_Censo)], ['Hogares en tu base', DB ? num(c.hogares) : null],
       ['Hábiles / no hábiles', DB && c.hogares ? `${c.habiles} / ${c.nohabiles}` : null], ['Cupos en Zafarrancho', c.cupos ? num(c.cupos) : null]])}</div>
-    <h2 class="sec">Estrategia</h2><div class="card">${dl([['Según CNC', esc(c.Estrategia_CNC)], ['Estrategia propia', esc(c.Estrategia_Propia)], ['Del proyecto', esc(c.estrProy)], ['Alineación', esc(c.alineacion)], ['Estado CNC', esc(c.Estado_CNC)], ['Ingreso al catastro', esc(c.Ingreso_CNC)]])}</div>`;
+    ${esDir() ? '' : `<h2 class="sec">Estrategia</h2><div class="card">${dl([['Según CNC', esc(c.Estrategia_CNC)], ['Estrategia propia', esc(c.Estrategia_Propia)], ['Del proyecto', esc(c.estrProy)], ['Alineación', esc(c.alineacion)], ['Estado CNC', esc(c.Estado_CNC)], ['Ingreso al catastro', esc(c.Ingreso_CNC)]])}</div>`}`;
   openSheet(html);
   setTimeout(() => {
     const el = $('#miniMap'); if (!el || !el.isConnected || el._leaflet_id) return;
@@ -572,7 +580,8 @@ function openCamp(name) {
 // ---- Proyectos
 function viewProy() {
   const main = $('#view');
-  let h = `<div class="seg"><button data-act="ptab" data-v="zaf" class="${S.proyTab === 'zaf' ? 'on' : ''}">Zafarrancho</button><button data-act="ptab" data-v="qui" class="${S.proyTab === 'qui' ? 'on' : ''}">Caleta Quichiuto</button></div>`;
+  if (esDir()) S.proyTab = 'zaf';
+  let h = esDir() ? '' : `<div class="seg"><button data-act="ptab" data-v="zaf" class="${S.proyTab === 'zaf' ? 'on' : ''}">Zafarrancho</button><button data-act="ptab" data-v="qui" class="${S.proyTab === 'qui' ? 'on' : ''}">Caleta Quichiuto</button></div>`;
   if (!DB) { main.innerHTML = h + sinDatos(); return; }
   h += S.proyTab === 'zaf' ? htmlZaf() : htmlQui();
   main.innerHTML = h;
@@ -654,7 +663,7 @@ function viewFam() {
   const opts = (arr, sel, ph) => `<option value="">${ph}</option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const F = S.fam, campsL = [...new Set(FAM.map(f => f.campf))].sort(), destL = [...new Set(FAM.map(f => f.destino))].sort();
   main.innerHTML = `<div class="sticky"><input type="search" id="fq" placeholder="🔎 Buscar por nombre, RUN, campamento o sitio" value="${esc(F.q)}" autocomplete="off">
-    <div class="filters"><select id="fp">${opts(['Zafarrancho', 'Quichiuto', OTROS.CNT, OTROS.DS19, OTROS.AVC, SIN_PROY], F.proy, 'Todos los proyectos')}</select><select id="fc">${opts(campsL, F.camp, 'Todos los campamentos')}</select>
+    <div class="filters"><select id="fp" ${esDir() ? 'hidden' : ''}>${opts(['Zafarrancho', 'Quichiuto', OTROS.CNT, OTROS.DS19, OTROS.AVC, SIN_PROY], F.proy, 'Todos los proyectos')}</select><select id="fc">${opts(campsL, F.camp, 'Todos los campamentos')}</select>
     <select id="fd">${opts(destL, F.dest, 'Cualquier destino')}</select><select id="fh">${opts(['Hábil', 'No hábil', 'Sin determinar'], F.cond, 'Cualquier condición')}</select></div>
     <div class="note" id="fcount"></div></div><div id="famList"></div>`;
   const upd = () => { S.fam.q = $('#fq').value; S.fam.proy = $('#fp').value; S.fam.camp = $('#fc').value; S.fam.dest = $('#fd').value; S.fam.cond = $('#fh').value; S.fam.n = 40; listaFam(); };
@@ -666,7 +675,7 @@ function listaFam() {
   $('#fcount').textContent = `${num(r.length)} de ${num(FAM.length)} registros`;
   $('#famList').innerHTML = r.slice(0, n).map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}">
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3 style="min-width:0">${esc(f.Nombre || '(sin nombre)')}</h3>${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo</span>' : f.reserva ? '<span class="badge" style="background:#e6eefc;color:#1d4ed8">cupo reservado</span>' : ''}</div>
-      <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.proyLabel].filter(Boolean).map(esc).join(' · ')}</div>
+      <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), esDir() ? null : f.proyLabel].filter(Boolean).map(esc).join(' · ')}</div>
       <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}${f.excluido ? '<div class="alert" style="background:#efeafb;border-color:#7c5cbf"><b>Hábil, pero la asamblea decidió que no ingrese al proyecto.</b> Toma la salida autogestionada, igual que las familias no hábiles. Su cupo queda disponible para quien defina el comité.</div>' : ''}
     ${f.conflicto ? '<span class="badge" style="background:#fdeceb;color:#b42318">⚠ revisar: dice No pero tiene cupo</span>' : ''}</div></div>`).join('')
     + (r.length > n ? `<button class="btn sec block" data-act="mas">Ver más (${r.length - n} restantes)</button>` : '')
@@ -682,18 +691,19 @@ function openFam(id) {
     ${f.conflicto ? '<div class="alert bad">⚠ <b>Revisar:</b> figura «¿Va al proyecto?» = No, pero por su subsidio aplicado o ingreso regular el cálculo le da cupo en Zafarrancho.</div>' : ''}
     ${f.Alertas ? `<div class="alert">⚠ ${esc(f.Alertas)}</div>` : ''}
     ${f.Motivo_No_Habil ? `<div class="alert bad"><b>Motivo:</b> ${esc(f.Motivo_No_Habil)}</div>` : ''}
-    <div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>
+    ${esDir() ? '' : `<div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>`}
     <h2 class="sec">Familia</h2><div class="card">${dl([['RUN', esc(f.runf)], ['Nacionalidad', esc(f.Nacionalidad)], ['Edad', f.edad != null ? f.edad + ' años' : null], ['Estado civil', esc(f.Estado_Civil)],
       ['Integrantes del hogar', f.Integrantes_Hogar != null ? esc(f.Integrantes_Hogar) : null], ['Ocupación', esc([f.Ocupacion_Principal, f.Ocupacion_Secundaria].filter(Boolean).join(' / '))]])}</div>
     <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', f.sinProy || f.otro ? '<b>' + esc(f.proyLabel) + '</b>' : esc(f.Proyecto)],
       ['Considerado en la lista de', f.sinProy && f.Proyecto !== 'Sin proyecto' && !OTROS[f.Proyecto] ? esc(f.Proyecto) : null], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
       ['Hábil', f.Habil], ['Con subsidio', f.Subsidio], ['Subsidio aplicado', f.Aplicado], ['¿Va al proyecto?', f.Va_Al_Proyecto], ['Situación calculada', esc(f.nodo)]])}</div>
     ${f.Observaciones ? `<h2 class="sec">Observaciones</h2><div class="card">${esc(f.Observaciones)}</div>` : ''}
-    <p class="note">Fuente: ${esc(f.Fuente_Dato || '—')}. Para corregir datos, edítalos en el Excel o en la app de escritorio.</p>`);
+    ${esDir() ? '<p class="note">Si ves un dato incorrecto, avisa al equipo SERVIU.</p>' : `<p class="note">Fuente: ${esc(f.Fuente_Dato || '—')}. Para corregir datos, edítalos en el Excel o en la app de escritorio.</p>`}`);
 }
 
 // ---- Datos
 function viewDatos() {
+  if (esDir()) return viewCuenta();
   const main = $('#view');
   main.innerHTML = `<div class="card"><h3>Base de datos</h3>
     ${DB ? dl([['Archivo', esc(DB.archivo)], ['Cargado', new Date(DB.fecha).toLocaleString('es-CL')], ['Familias / sitios', num(DB.familias.length)], ['Campamentos', num(DB.campamentos.length)],
@@ -706,6 +716,7 @@ function viewDatos() {
   <div class="card"><h3>🔒 Privacidad</h3><p class="note">El Excel se lee <b>dentro de tu dispositivo</b>. Si usas la sincronización, a GitHub solo llega una versión <b>cifrada (AES-256)</b>: sin tu clave es ilegible. Los datos descifrados quedan solo en este navegador.</p></div>
   <div class="card"><h3>¿Cómo pasar el Excel al celular?</h3><p class="note">Súbelo a Drive o envíalo por correo/WhatsApp, ábrelo desde ahí y elige «Cargar base de datos». Usa siempre el archivo <b>Base_Datos_Tome.xlsx</b> más reciente de la app de escritorio.</p></div>
   <div class="card"><h3>Instalar como app</h3><p class="note">En Chrome (Android): menú ⋮ → «Instalar app» / «Añadir a pantalla de inicio». En iPhone (Safari): Compartir → «Añadir a pantalla de inicio».</p></div>
+  ${typeof htmlDatosExtra === 'function' ? htmlDatosExtra() : ''}
   <p class="note" style="text-align:center">Esta versión es de consulta. La edición de datos se hace en la app de escritorio (R).</p>`;
 }
 
@@ -765,13 +776,27 @@ $('#fileInput').addEventListener('change', async e => {
 });
 
 // ------------------------------------------------------------------ arranque
+async function arrancar() {
+  document.body.classList.remove('gate');
+  ajustarTabs();
+  DB = cargarLocal(); construir();
+  const v = location.hash.slice(1); go(VIEWS[v] ? v : 'camp', false);
+  if (esDir()) { if (typeof sincronizarDir === 'function') sincronizarDir().then(r => { if (r === 'nuevo') go(S.v, false); }); }
+  else sincronizar().then(r => { if (r === 'nuevo') go(S.v, false); });
+  if (typeof iniciarAvisos === 'function') iniciarAvisos();
+}
+function ajustarTabs() {
+  const dir = esDir();
+  const lbl = {camp: ['🏘', 'Campamentos'], proy: [dir ? '🏗' : '🏗', dir ? 'Zafarrancho' : 'Proyectos'], fam: ['👨‍👩‍👧', 'Familias'], sol: ['📨', 'Solicitudes'], datos: [dir ? '👤' : '📂', dir ? 'Cuenta' : 'Datos']};
+  $$('#tabs button').forEach(b => { const l = lbl[b.dataset.v]; if (l) b.innerHTML = `<i>${l[0]}</i><span>${l[1]}</span><em class="dot" hidden></em>`; });
+}
 (async function init() {
   try {
     const [c, p, s] = await Promise.all(['campamentos', 'cnc', 'sitios'].map(n => fetch('data/' + n + '.json').then(r => r.json())));
     BASE.camps = c; BASE.cnc = p; BASE.sitios = s;
   } catch (e) { $('#view').innerHTML = '<div class="card empty">No pude cargar los datos base. Recarga la página.</div>'; return; }
-  DB = cargarLocal(); construir();
-  const v = location.hash.slice(1); go(VIEWS[v] ? v : 'camp', false);
-  sincronizar().then(r => { if (r === 'nuevo') go(S.v, false); });
+  ROL = ls('tome_rol');
+  if (ROL !== 'admin' && ROL !== 'dir') { ROL = null; if (typeof mostrarGate === 'function') mostrarGate(); else { ROL = 'admin'; await arrancar(); } }
+  else await arrancar();
   if ('serviceWorker' in navigator && /^https:|^http:\/\/localhost/.test(location.href)) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

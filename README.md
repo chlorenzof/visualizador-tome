@@ -65,3 +65,16 @@ Carpeta `web/`: visor móvil (Campamentos + mapa, Proyectos con gráfico migrato
 Solo trae datos públicos (polígonos y campos del CNC). Los datos de familias se cargan desde tu `Base_Datos_Tome.xlsx`
 en el propio dispositivo y **no se suben a ningún servidor**. Es de consulta; la edición sigue en la app R.
 Enlace: https://chlorenzof.github.io/visualizador-tome/
+
+### Perfiles (equipo SERVIU y dirigenta de comité)
+- **Equipo SERVIU**: acceso completo (edición, Excel cifrado, aceptar/rechazar solicitudes).
+- **Dirigenta (Los Pinos / Zafarrancho)**: ve campamentos, solo el proyecto Zafarrancho, y nombre + RUN + estado de las familias inscritas; puede **solicitar ingreso de familias** y ve la respuesta (con observación si se rechaza).
+- Los datos de la dirigenta van en `datos/dirigenta.enc` (cifrado aparte; ella no puede abrir el archivo del equipo). Se publica desde Datos → «Actualizar acceso de la dirigenta».
+- Las solicitudes viajan por **Supabase** (gratis) con reglas RLS: `supabase/setup.sql`.
+
+**Configurar Supabase**
+1. supabase.com → New project. 2. Authentication → Users → *Add user* ×2 (admin y dirigenta, «Auto Confirm»). La **clave de la dirigenta = su clave de datos** (≥10 caracteres).
+3. SQL Editor → pegar `supabase/setup.sql` (cambiando los 2 correos) → Run.
+4. Project Settings → API → copiar **Project URL** y **anon public key** a `web/config.js`. Nunca publicar la `service_role`.
+
+Logo SERVIU: bloque en el encabezado, logo completo en la pantalla de ingreso y banner al pie.

@@ -8,13 +8,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Tomé · Vivienda y campamentos</title>
+<title>SERVIU Biobío · Tomé · Vivienda y campamentos</title>
 <link rel="stylesheet" href="lib/leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">🏘</span><div><b id="titulo">Campamentos</b><small id="subtitulo">Comuna de Tomé</small></div></div>
+  <div class="brand"><img class="logo-img" src="logo-bloque.png" alt="SERVIU Región del Biobío"><div><b id="titulo">Campamentos</b><small id="subtitulo">Comuna de Tomé</small></div></div>
   <button id="btnDatos" class="icon-btn" aria-label="Datos" title="Cargar o actualizar datos">⚙️</button>
 </header>
 
@@ -24,6 +24,7 @@
   <button data-v="camp"><i>🏘</i><span>Campamentos</span></button>
   <button data-v="proy"><i>🏗</i><span>Proyectos</span></button>
   <button data-v="fam"><i>👨‍👩‍👧</i><span>Familias</span></button>
+  <button data-v="sol"><i>📨</i><span>Solicitudes</span><em class="dot" hidden></em></button>
   <button data-v="datos"><i>📂</i><span>Datos</span></button>
 </nav>
 
@@ -38,6 +39,8 @@
 
 <script src="lib/leaflet/leaflet.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script src="solicitudes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
