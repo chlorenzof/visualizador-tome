@@ -23,11 +23,11 @@ function runFmt(r) { const t = runLimpio(r); return t.length < 2 ? t : t.slice(0
 // ------------------------------------------------------------------ Supabase (REST sin librerías)
 const sesion = () => { try { return JSON.parse(ls(K_SB) || 'null'); } catch (e) { return null; } };
 async function sbAuth(grant, body) {
-  const r = await fetch(`${CFG.SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {method: 'POST', headers: {apikey: CFG.SUPABASE_KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  const j = await r.json().catch(() => ({})); if (!r.ok || !j.access_token) throw new Error('AUTH'); return j;
+  let r; try { r = await fetch(`${CFG.SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {method: 'POST', headers: {apikey: CFG.SUPABASE_KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)}); } catch (e) { const x = new Error('AUTH'); x.det = 'sin conexión con Supabase (' + e.message + ')'; throw x; }
+  const j = await r.json().catch(() => ({})); if (!r.ok || !j.access_token) { const x = new Error('AUTH'); x.det = 'HTTP ' + r.status + ' · ' + (j.error_code || j.error || '') + ' · ' + (j.msg || j.error_description || j.message || ''); throw x; } return j;
 }
 const guardarSesion = (j, email) => { const s = {a: j.access_token, r: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000, uid: j.user && j.user.id, email}; ls(K_SB, JSON.stringify(s)); return s; };
-async function sbLogin(email, pw) { try { return guardarSesion(await sbAuth('password', {email, password: pw}), email); } catch (e) { throw new Error('Supabase no aceptó el correo o la clave (revisa que el usuario exista y la contraseña sea la misma).'); } }
+async function sbLogin(email, pw) { try { return guardarSesion(await sbAuth('password', {email, password: pw}), email); } catch (e) { throw new Error('Supabase no aceptó el ingreso. Detalle: ' + (e.det || e.message)); } }
 async function sbTok() {
   let s = sesion(); if (!s) throw new Error('SIN_SESION');
   if (Date.now() > s.exp) { try { s = guardarSesion(await sbAuth('refresh_token', {refresh_token: s.r}), s.email); } catch (e) { ls(K_SB, null); throw new Error('SIN_SESION'); } }
