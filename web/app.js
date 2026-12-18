@@ -122,7 +122,8 @@ function enrich(f) {
   f.otro = !!OTROS[f.Proyecto];                              // vinculado a CNT / DS19 / AVC
   const legado = OTROS[f.Motivo_Sin_Proyecto] ? f.Motivo_Sin_Proyecto : null;   // dato guardado con la versión anterior
   // Quichiuto: hábil pero que NO ingresa por decisión de la asamblea (Va al proyecto = No)
-  f.excluido = f.Proyecto === 'Quichiuto' && f.es_hogar && f.Habil === 'Sí' && f.Va_Al_Proyecto === 'No';
+  f.excluido = (f.Proyecto === 'Quichiuto' || (f.Proyecto === 'Sin proyecto' && f.Campamento === 'Caleta Quichiuto')) && f.es_hogar && f.Habil === 'Sí' && f.Va_Al_Proyecto === 'No';
+  if (f.excluido) f.Proyecto = 'Quichiuto';   // sigue en la lista de Quichiuto: sale por la vía autogestionada
   f.sinProy = !f.otro && !f.excluido && (f.Proyecto === 'Sin proyecto' || f.Va_Al_Proyecto === 'No');
   f.proyLabel = f.otro ? OTROS[f.Proyecto] : f.sinProy ? (legado ? OTROS[legado] : SIN_PROY) : f.Proyecto;
   f.motivoSin = null;
@@ -133,7 +134,7 @@ function enrich(f) {
   // Vinculada a otro proyecto (CNT/DS19/AVC) pero hábil, en catastro, viviendo y sin subsidio aplicado: siempre tiene un cupo reservado en Zafarrancho
   f.reserva = f.otro && f.es_hogar && f.En_Catastro === 'Sí' && f.Vive_Actualmente === 'Sí' && f.Habil === 'Sí' && f.Aplicado !== 'Sí';
   if (f.reserva) f.destino = 'Cupo reservado en Zafarrancho (en otro proyecto)';
-  if (f.excluido) f.destino = 'Quichiuto - fuera por decisión de la asamblea';
+  if (f.excluido) f.destino = 'Quichiuto - salida autogestionada';
   f.conflicto = f.Va_Al_Proyecto === 'No' && f.cupo;   // dice que NO va, pero por subsidio aplicado / ingreso regular el cálculo le da cupo
   f.ocup = catOcup(f);
   f.campf = f.Campamento || 'Regulares (sin campamento)';
@@ -477,8 +478,8 @@ function sankeyQui(host) {
   const colO = {'Trabaja del mar': '#56B4E9', 'Pensionado/a': '#009E73', 'No trabaja en el mar': '#E69F00', 'Sede / bodega / taller': '#D55E00', 'Sin información': '#8d99ae'};
   const colC = {'Hábil': '#1b9e77', 'No hábil': '#d95f02', 'Sin determinar': '#8d99ae', 'Sin hogar': '#bab0ac'};
   // Solo las familias hábiles van al proyecto; las no hábiles toman la salida autogestionada.
-  const fin = f => !f.es_hogar ? 'Sitios sin hogar' : f.Habil === 'Sí' ? (f.excluido ? 'Fuera por decisión de la asamblea' : 'Familias del proyecto') : f.Habil === 'No' ? 'Salida autogestionada' : 'Por revisar';
-  const colF = {'Familias del proyecto': '#2a9d8f', 'Salida autogestionada': '#e76f51', 'Fuera por decisión de la asamblea': '#7c5cbf', 'Por revisar': '#8d99ae', 'Sitios sin hogar': '#bab0ac'};
+  const fin = f => !f.es_hogar ? 'Sitios sin hogar' : f.Habil === 'Sí' ? (f.excluido ? 'Salida autogestionada' : 'Familias del proyecto') : f.Habil === 'No' ? 'Salida autogestionada' : 'Por revisar';
+  const colF = {'Familias del proyecto': '#2a9d8f', 'Salida autogestionada': '#e76f51', 'Por revisar': '#8d99ae', 'Sitios sin hogar': '#bab0ac'};
   const has = (fn, k) => q.some(f => fn(f) === k);
   const L0 = Object.keys(colO).filter(k => has(f => f.ocup, k)).map(k => ({id: 'o:' + k, name: k, color: colO[k]}));
   const L1 = Object.keys(colC).filter(k => has(cond, k)).map(k => ({id: 'c:' + k, name: k, color: colC[k]}));
@@ -617,10 +618,10 @@ function htmlQui() {
   return `<div class="alert" style="background:#e8f5f1;border-color:var(--teal)">Proyecto con <b>${cabida} cupos</b>, solo para familias de la caleta. Las familias <b>no hábiles no van al proyecto</b>: toman la <b>salida autogestionada</b>.</div>
     <div class="kpis">
       <div class="kpi" style="border-color:var(--ok)"><b>${hab} <small style="display:inline;font-size:15px">/ ${cabida}</small></b><span>Cupos ocupados</span><div class="bar"><div style="width:${Math.min(100, 100 * hab / cabida)}%"></div></div><small>${hab > cabida ? 'sobran ' + (hab - cabida) : 'proyecto de ' + cabida + ' cupos'}</small></div>
-      ${kpi(pend, 'Cupos libres', 'del proyecto, aún sin ocupar', '#e6ab02')}${kpi(nh, 'Salida autogestionada', 'familias no hábiles', '#d95f02')}${excl ? kpi(excl, 'Hábil fuera del proyecto', 'por decisión de la asamblea', '#7c5cbf') : ''}${kpi(q.length - hog.length, 'Sitios sin hogar', 'bodega, sede, vacíos…', '#bab0ac')}</div>
+      ${kpi(pend, 'Cupos libres', 'del proyecto, aún sin ocupar', '#e6ab02')}${kpi(nh + excl, 'Salida autogestionada', excl ? nh + ' no hábiles + ' + excl + ' hábil fuera por decisión de la asamblea' : 'familias no hábiles', '#d95f02')}${kpi(q.length - hog.length, 'Sitios sin hogar', 'bodega, sede, vacíos…', '#bab0ac')}</div>
     <h2 class="sec">Mapa de sitios</h2><div id="mapaQui" class="mapproy"></div>
     <h2 class="sec">Gráfico de migración</h2>
-    <p class="note" style="margin:0 2px 6px">Ocupación de cada sitio → condición → resultado. Las no hábiles van a salida autogestionada; un caso hábil queda fuera por decisión de la asamblea. Desliza para verlo completo.</p>
+    <p class="note" style="margin:0 2px 6px">Ocupación de cada sitio → condición → resultado. Las familias no hábiles, y las hábiles que la asamblea dejó fuera, toman la salida autogestionada. Desliza para verlo completo.</p>
     <div class="sk-wrap" id="sk"></div>
     <h2 class="sec">Sitios (${q.length})</h2>
     ${lista.map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}"><div class="row" style="justify-content:space-between"><h3>Sitio ${esc(f.Sitio || '?')} · ${esc(f.Nombre || '(sin nombre)')}</h3><span class="badge">${dot(f.es_hogar ? PAL_HABIL[f.condicion] : '#bab0ac')}${esc(f.es_hogar ? f.condicion : f.Tipo_Sitio)}</span></div><div class="sub">${[f.es_hogar ? null : f.Tipo_Sitio, f.ocup, f.Integrantes_Hogar != null ? f.Integrantes_Hogar + ' ocupantes' : null].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('')}`;
@@ -666,7 +667,7 @@ function listaFam() {
   $('#famList').innerHTML = r.slice(0, n).map(f => `<div class="card tap" data-act="fam" data-id="${esc(f.ID_Jefe_Hogar)}">
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3 style="min-width:0">${esc(f.Nombre || '(sin nombre)')}</h3>${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo</span>' : f.reserva ? '<span class="badge" style="background:#e6eefc;color:#1d4ed8">cupo reservado</span>' : ''}</div>
       <div class="sub">${[f.runf, f.campf + (f.Sitio ? ' · sitio ' + f.Sitio : ''), f.proyLabel].filter(Boolean).map(esc).join(' · ')}</div>
-      <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}${f.excluido ? '<div class="alert" style="background:#efeafb;border-color:#7c5cbf"><b>Hábil, pero no ingresa al proyecto por decisión de la asamblea.</b> Su cupo queda disponible para quien defina el comité.</div>' : ''}
+      <div class="row" style="margin-top:6px">${chipDestino(f.destino)}${!f.es_hogar ? `<span class="badge">${esc(f.Tipo_Sitio)}</span>` : ''}${f.Alertas ? '<span class="badge" style="background:#fff7e0">⚠ alerta</span>' : ''}${f.excluido ? '<div class="alert" style="background:#efeafb;border-color:#7c5cbf"><b>Hábil, pero la asamblea decidió que no ingrese al proyecto.</b> Toma la salida autogestionada, igual que las familias no hábiles. Su cupo queda disponible para quien defina el comité.</div>' : ''}
     ${f.conflicto ? '<span class="badge" style="background:#fdeceb;color:#b42318">⚠ revisar: dice No pero tiene cupo</span>' : ''}</div></div>`).join('')
     + (r.length > n ? `<button class="btn sec block" data-act="mas">Ver más (${r.length - n} restantes)</button>` : '')
     + (!r.length ? '<div class="card empty">Sin resultados.</div>' : '');
@@ -677,6 +678,7 @@ function openFam(id) {
   openSheet(`<h2>${esc(f.Nombre || '(sin nombre)')}</h2>
     <div class="row" style="margin:6px 0">${chipDestino(f.destino)}${f.cupo ? '<span class="badge" style="background:#dff5ec;color:#0b6e4f">✔ cupo en Zafarrancho</span>' : ''}${f.reserva ? '<span class="badge" style="background:#e6eefc;color:#1d4ed8">cupo reservado en Zafarrancho</span>' : ''}</div>
     <div class="note">${esc(f.ID_Jefe_Hogar)} · ${esc(f.campf)}${f.Sitio ? ' · sitio ' + esc(f.Sitio) : ''}</div>
+    ${f.excluido ? '<div class="alert" style="background:#efeafb;border-color:#7c5cbf"><b>Hábil, pero la asamblea decidió que no ingrese al proyecto.</b> Toma la salida autogestionada, igual que las familias no hábiles. Su cupo queda disponible para quien defina el comité.</div>' : ''}
     ${f.conflicto ? '<div class="alert bad">⚠ <b>Revisar:</b> figura «¿Va al proyecto?» = No, pero por su subsidio aplicado o ingreso regular el cálculo le da cupo en Zafarrancho.</div>' : ''}
     ${f.Alertas ? `<div class="alert">⚠ ${esc(f.Alertas)}</div>` : ''}
     ${f.Motivo_No_Habil ? `<div class="alert bad"><b>Motivo:</b> ${esc(f.Motivo_No_Habil)}</div>` : ''}
