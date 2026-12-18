@@ -27,7 +27,7 @@ async function sbAuth(grant, body) {
   const j = await r.json().catch(() => ({})); if (!r.ok || !j.access_token) throw new Error('AUTH'); return j;
 }
 const guardarSesion = (j, email) => { const s = {a: j.access_token, r: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000, uid: j.user && j.user.id, email}; ls(K_SB, JSON.stringify(s)); return s; };
-async function sbLogin(email, pw) { try { return guardarSesion(await sbAuth('password', {email, password: pw}), email); } catch (e) { throw new Error('Correo o clave incorrectos.'); } }
+async function sbLogin(email, pw) { try { return guardarSesion(await sbAuth('password', {email, password: pw}), email); } catch (e) { throw new Error('Supabase no aceptó el correo o la clave (revisa que el usuario exista y la contraseña sea la misma).'); } }
 async function sbTok() {
   let s = sesion(); if (!s) throw new Error('SIN_SESION');
   if (Date.now() > s.exp) { try { s = guardarSesion(await sbAuth('refresh_token', {refresh_token: s.r}), s.email); } catch (e) { ls(K_SB, null); throw new Error('SIN_SESION'); } }
@@ -69,7 +69,7 @@ async function loginDir() {
   try {
     const f = await fetch(RAW_DIR() + '?t=' + Date.now(), {cache: 'no-store'});
     if (!f.ok) throw new Error('Tu acceso aún no está publicado. Avisa a SERVIU.');
-    const d = await descifrar(await f.json(), r.pw);
+    let d; try { d = await descifrar(await f.json(), r.pw); } catch (e) { throw new Error('La clave no coincide con la que SERVIU publicó para tu acceso (paso de datos).'); }
     if (sbOK()) { await sbLogin(r.em, r.pw); const p = await sb('perfiles?select=rol'); if (!p || !p.length || p[0].rol !== 'dirigenta') { ls(K_SB, null); throw new Error('Esta cuenta no es de dirigenta.'); } }
     ROL = 'dir'; ls('tome_rol', 'dir'); ls(K_DIRPW, r.pw); ls(K_DIRMAIL, r.em);
     d.rev = (await (await fetch(RAW_DIR() + '?t=' + Date.now(), {cache: 'no-store'})).json()).upd; DB = d; guardarLocal();
