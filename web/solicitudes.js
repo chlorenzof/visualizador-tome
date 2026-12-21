@@ -245,6 +245,8 @@ function htmlDatosExtra() {
       <div class="row"><button class="btn" data-act="sol_pubperfil">Actualizar acceso de la dirigenta</button></div>
       <p class="note" style="margin-top:8px">${sbOK() ? 'Solicitudes: ' + (s ? 'sesión iniciada como ' + esc(s.email || '') : 'sin sesión (entra en la pestaña Solicitudes)') : 'Solicitudes: servicio aún no conectado.'}</p>
       ${s ? '<div class="row"><button class="btn sec" data-act="sol_logout">Cerrar sesión de solicitudes</button></div>' : ''}</div>
+    <div class="card"><h3>👔 Enlace de visita (jefaturas)</h3><p class="note">Genera un enlace secreto de solo lectura: no pide cuenta ni clave. Muestra campamentos, proyectos y familias (nombre y RUN), <b>sin teléfonos ni observaciones</b>, y deja de funcionar a la hora que elijas (el archivo se borra solo).</p>
+      <div class="row"><button class="btn" data-act="sol_visgen">Generar enlace de visita</button><button class="btn sec" data-act="sol_viscerrar">Cerrar acceso ahora</button></div></div>
     <div class="card"><h3>Cambiar de perfil</h3><div class="row"><button class="btn sec" data-act="rol_cambiar">Volver a la pantalla de inicio</button></div></div>`;
 }
 function viewCuenta() {
@@ -270,7 +272,7 @@ async function refrescarAviso() {
     AVISO_N = n;
   } catch (e) {}
 }
-function iniciarAvisos() { AVISO_N = null; refrescarAviso(); clearInterval(window._avisoT); window._avisoT = setInterval(refrescarAviso, 90000); }
+function iniciarAvisos() { if (esVis()) return; AVISO_N = null; refrescarAviso(); clearInterval(window._avisoT); window._avisoT = setInterval(refrescarAviso, 90000); }
 
 // ------------------------------------------------------------------ eventos
 document.addEventListener('click', async e => {
@@ -289,7 +291,75 @@ document.addEventListener('click', async e => {
   else if (a === 'sol_aceptar') aceptarSol(id);
   else if (a === 'sol_rechazar') rechazarSol(id);
   else if (a === 'sol_pubperfil') { if (await publicarPerfil({preguntar: !ls(K_PWDIR) || !ls(K_TOK)})) toast('✔ Acceso de la dirigenta actualizado'); }
+  else if (a === 'sol_visgen') generarVisita();
+  else if (a === 'sol_viscerrar') cerrarVisita();
   else if (a === 'sol_buscar') { const r = await sincronizarDir(); if (r === 'nuevo') { go('datos', false); toast('Datos actualizados'); } else if (r === 'ok') toast('Ya tienes los datos más recientes'); else toast('No se pudo buscar'); }
 });
 document.addEventListener('input', e => { if (e.target.id === 'sRun') validarRun(e.target); });
 document.addEventListener('submit', e => { if (e.target.id === 'fsol') { e.preventDefault(); enviarSolicitud(e.target); } });
+
+
+// ------------------------------------------------------------------ enlace de visita (solo lectura, vence solo)
+const RAW_VIS = () => `https://raw.githubusercontent.com/${REPO}/main/datos/visita.enc`;
+const b64u = u8 => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function visVencida(msg) {
+  ROL = null; DB = null; FAM = []; CAMPS = []; sessionStorage.removeItem('tome_vis_k'); clearInterval(window._visT);
+  document.body.classList.add('gate'); $$('#tabs button').forEach(b => b.hidden = true);
+  $('#titulo').textContent = 'Visor de campamentos'; $('#subtitulo').textContent = 'SERVIU Región del Biobío · Tomé';
+  $('#view').innerHTML = `<div class="gatebox"><img class="gatelogo" src="logo-completo.png" alt="SERVIU Región del Biobío"><div class="card empty"><div class="big">⏳</div><h3>${esc(msg || 'Este enlace ya no está disponible')}</h3><p class="note">Pide un enlace nuevo al equipo SERVIU.</p></div></div>`;
+}
+async function entrarVisita(k) {
+  try {
+    history.replaceState(null, '', location.pathname + '#camp');
+    const f = await fetch(RAW_VIS() + '?t=' + Date.now(), {cache: 'no-store'});
+    if (!f.ok) return visVencida('Este enlace venció o fue cerrado');
+    let d; try { d = await descifrar(await f.json(), k); } catch (e) { return visVencida('Enlace no válido'); }
+    if (!d.vence || Date.now() > new Date(d.vence).getTime()) return visVencida('Este enlace venció');
+    sessionStorage.setItem('tome_vis_k', k);
+    ROL = 'vis'; DB = d; window._visVence = new Date(d.vence).getTime();
+    clearInterval(window._visT); window._visT = setInterval(() => { if (Date.now() > window._visVence) visVencida('Este enlace venció'); }, 30000);
+    await arrancar();
+  } catch (e) { visVencida('No se pudo abrir el enlace. Revisa tu conexión.'); }
+}
+function datosVisita() {
+  const quitar = (o, ks) => { const r = {...o}; ks.forEach(k => delete r[k]); return r; };
+  return {...DB, familias: DB.familias.map(f => quitar(f, ['Telefono_1', 'Telefono_2', 'Observaciones'])), campamentos: DB.campamentos.map(c => quitar(c, ['Observaciones'])), rev: undefined, archivo: 'Vista de visita', fecha: new Date().toISOString()};
+}
+async function ghDelArchivo(ruta, tok, msg) {
+  const H = {Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json'}, api = `https://api.github.com/repos/${REPO}/contents/${ruta}`;
+  const g = await fetch(api + '?ref=main&t=' + Date.now(), {headers: H});
+  if (g.status === 404) return false;
+  if (!g.ok) throw new Error(g.status === 401 || g.status === 403 ? 'El token no tiene permiso (Contents: lectura y escritura).' : 'GitHub respondió ' + g.status);
+  const p = await fetch(api, {method: 'DELETE', headers: {...H, 'Content-Type': 'application/json'}, body: JSON.stringify({message: msg, sha: (await g.json()).sha, branch: 'main'})});
+  if (!p.ok) throw new Error('GitHub respondió ' + p.status); return true;
+}
+async function generarVisita() {
+  if (!DB) { alert('Primero carga la base de datos.'); return; }
+  const m = new Date(); m.setDate(m.getDate() + 1); m.setHours(23, 59, 0, 0);
+  const loc = new Date(m.getTime() - m.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const tok0 = ls(K_TOK);
+  const campos = [{id: 'vence', label: 'El enlace funciona hasta', type: 'datetime-local', value: loc}];
+  if (!tok0) campos.push({id: 'tok', label: 'Token de GitHub', type: 'password'});
+  const r = await dlg('Enlace de visita', 'Se publica una copia <b>cifrada y de solo lectura</b> (sin teléfonos ni observaciones). Cualquiera que tenga el enlace puede verla hasta que venza.', campos, 'Generar enlace');
+  if (!r || !r.vence) return;
+  const tok = tok0 || r.tok; if (!tok) { alert('Falta el token de GitHub.'); return; }
+  const vence = new Date(r.vence);
+  if (!(vence.getTime() > Date.now() + 60000)) { alert('La fecha de vencimiento debe ser futura.'); return; }
+  if (vence.getTime() > Date.now() + 8 * 864e5) { alert('Por seguridad, el máximo es 8 días.'); return; }
+  try {
+    ls(K_TOK, tok);
+    const k = b64u(crypto.getRandomValues(new Uint8Array(24)));
+    const d = datosVisita(); d.vence = vence.toISOString();
+    const env = await cifrar(d, k); env.vence = d.vence;
+    await ghPutArchivo('datos/visita.enc', env, tok, 'Enlace de visita');
+    const link = location.origin + location.pathname.replace(/index\.html$/, '') + '#v=' + k;
+    try { await navigator.clipboard.writeText(link); } catch (e) {}
+    await dlg('Enlace listo', `Copiado al portapapeles. Funciona hasta el <b>${esc(vence.toLocaleString('es-CL'))}</b>. Tarda 1–2 minutos en estar disponible. Envíalo solo a quienes deban verlo.`, [{id: 'l', label: 'Enlace', type: 'text', value: link}], 'Listo');
+  } catch (e) { alert('No se pudo generar.\n' + e.message); }
+}
+async function cerrarVisita() {
+  const tok = ls(K_TOK); if (!tok) { alert('Falta el token de GitHub (se guarda al subir datos).'); return; }
+  if (!confirm('¿Cerrar el acceso de visita ahora? El enlace dejará de funcionar.')) return;
+  try { toast(await ghDelArchivo('datos/visita.enc', tok, 'Cerrar enlace de visita') ? '✔ Acceso de visita cerrado' : 'No había un enlace activo'); }
+  catch (e) { alert('No se pudo cerrar.\n' + e.message); }
+}

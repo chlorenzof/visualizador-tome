@@ -38,6 +38,8 @@ let CAMPS = [];           // campamentos enriquecidos
 let MAPS = [];            // mapas Leaflet vivos
 let ROL = null;                       // 'admin' (equipo SERVIU) | 'dir' (dirigenta, vista restringida)
 const esDir = () => ROL === 'dir';
+const esVis = () => ROL === 'vis';
+const soloLec = () => ROL === 'dir' || ROL === 'vis';
 const S = {v: 'camp', campTab: 'lista', gest: 'all', proyTab: 'zaf', fam: {q: '', proy: '', camp: '', dest: '', cond: '', n: 40}};
 
 // ------------------------------------------------------------------ reglas (portadas de la app R)
@@ -179,7 +181,7 @@ function cleanCamp(o) {
   return r;
 }
 const lsKey = () => esDir() ? 'tome_dir_datos' : LS_KEY;
-function guardarLocal() { try { localStorage.setItem(lsKey(), JSON.stringify(DB)); return true; } catch (e) { return false; } }
+function guardarLocal() { if (esVis()) return true; try { localStorage.setItem(lsKey(), JSON.stringify(DB)); return true; } catch (e) { return false; } }
 function cargarLocal() { try { const t = localStorage.getItem(lsKey()); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
 
 async function leerExcel(file) {
@@ -504,9 +506,11 @@ function go(v, push = true) {
   S.v = v; vaciarMapas(); closeSheet(true);
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   const T = (esDir() ? TITULOS_DIR : TITULOS)[v]; $('#titulo').textContent = T[0]; $('#subtitulo').textContent = T[1];
-  document.body.classList.toggle('dirmode', esDir());
+  if (esVis() && (v === 'sol' || v === 'datos')) { v = 'camp'; S.v = v; }
+  document.body.classList.toggle('dirmode', esDir()); document.body.classList.toggle('vismode', esVis());
   VIEWS[v]();
-  if (!esDir()) barraPend();
+  if (!soloLec()) barraPend();
+  if (esVis()) $('#subtitulo').textContent += ' · Solo lectura';
   if (!document.body.classList.contains('gate')) { const mv = $('#view'); if (mv && !$('.mapbox', mv)) mv.insertAdjacentHTML('beforeend', '<div class="pie"><img src="banner.png" alt="Trabajando para usted"></div>'); }
   if (push) history.replaceState({v}, '', '#' + v);
   window.scrollTo(0, 0);
@@ -551,7 +555,7 @@ function openCamp(name) {
     <div class="row" style="margin:6px 0 4px">${DB && !esDir() ? chipGestion(c.Gestion) : ''}${c.Proyecto ? `<span class="badge">${dot(PAL_PROY[c.Proyecto] || '#999')}${esc(c.Proyecto)}</span>` : ''}${c.Situacion ? `<span class="badge" style="background:#fdeceb;color:#b42318">${esc(c.Situacion)}</span>` : ''}</div>
     <div class="note">${esc(c.Nombre_CNC || '')} · folio ${esc(c.Folio || '—')} · ${esc(c.Comuna || '')}</div>
     <div id="miniMap" class="mapmini"></div>
-    <div class="row" style="margin-bottom:6px">${gm ? `<a class="btn sec" href="${gm}" target="_blank" rel="noopener">📍 Cómo llegar</a>` : ''}${DB && !esDir() ? `<button class="btn sec" data-act="editcamp" data-id="${esc(c.Campamento)}">✏️ Editar</button>` : ''}${c.hogares ? `<button class="btn sec" data-act="verfam" data-id="${esc(c.Campamento)}">👨‍👩‍👧 Ver ${c.hogares} familias</button>` : ''}</div>
+    <div class="row" style="margin-bottom:6px">${gm ? `<a class="btn sec" href="${gm}" target="_blank" rel="noopener">📍 Cómo llegar</a>` : ''}${DB && !soloLec() ? `<button class="btn sec" data-act="editcamp" data-id="${esc(c.Campamento)}">✏️ Editar</button>` : ''}${c.hogares ? `<button class="btn sec" data-act="verfam" data-id="${esc(c.Campamento)}">👨‍👩‍👧 Ver ${c.hogares} familias</button>` : ''}</div>
     ${c.alineacion && /Distinta/.test(c.alineacion) ? `<div class="alert">⚠ La estrategia del proyecto (${esc(c.estrProy)}) es distinta a la del CNC (${esc(c.Estrategia_CNC)}).</div>` : ''}
     ${esDir() ? '' : `<h2 class="sec">Gestión</h2><div class="card">${dl([['Decisión', DB ? esc(c.Gestion) : null], ['Por qué', esc(c.Motivo_Gestion)], ['Unidad a la que se deriva', esc(c.Unidad_Destino)], ['Responsable', esc(c.Responsable)],
       ['Prioridad', esc(c.Prioridad)], ['Próxima acción', esc(c.Proxima_Accion)], ['Fecha', esc(c.Fecha_Proxima_Accion)], ['Observaciones', esc(c.Observaciones)]])}</div>`}
@@ -691,14 +695,14 @@ function openFam(id) {
     ${f.conflicto ? '<div class="alert bad">⚠ <b>Revisar:</b> figura «¿Va al proyecto?» = No, pero por su subsidio aplicado o ingreso regular el cálculo le da cupo en Zafarrancho.</div>' : ''}
     ${f.Alertas ? `<div class="alert">⚠ ${esc(f.Alertas)}</div>` : ''}
     ${f.Motivo_No_Habil ? `<div class="alert bad"><b>Motivo:</b> ${esc(f.Motivo_No_Habil)}</div>` : ''}
-    ${esDir() ? '' : `<div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>`}
+    ${soloLec() ? '' : `<div class="row" style="margin:8px 0">${tel ? `<span class="btn sec" style="padding:10px 14px">📞 ${tel}</span>` : ''}<button class="btn sec" data-act="editfam" data-id="${esc(f.ID_Jefe_Hogar)}">✏️ Editar</button></div>`}
     <h2 class="sec">Familia</h2><div class="card">${dl([['RUN', esc(f.runf)], ['Nacionalidad', esc(f.Nacionalidad)], ['Edad', f.edad != null ? f.edad + ' años' : null], ['Estado civil', esc(f.Estado_Civil)],
       ['Integrantes del hogar', f.Integrantes_Hogar != null ? esc(f.Integrantes_Hogar) : null], ['Ocupación', esc([f.Ocupacion_Principal, f.Ocupacion_Secundaria].filter(Boolean).join(' / '))]])}</div>
     <h2 class="sec">Proyecto y embudo</h2><div class="card">${dl([['Proyecto', f.sinProy || f.otro ? '<b>' + esc(f.proyLabel) + '</b>' : esc(f.Proyecto)],
       ['Considerado en la lista de', f.sinProy && f.Proyecto !== 'Sin proyecto' && !OTROS[f.Proyecto] ? esc(f.Proyecto) : null], ['Origen', esc(f.Origen)], ['Tipo de sitio', esc(f.Tipo_Sitio)], ['En catastro', f.En_Catastro], ['Vive actualmente', f.Vive_Actualmente],
       ['Hábil', f.Habil], ['Con subsidio', f.Subsidio], ['Subsidio aplicado', f.Aplicado], ['¿Va al proyecto?', f.Va_Al_Proyecto], ['Situación calculada', esc(f.nodo)]])}</div>
     ${f.Observaciones ? `<h2 class="sec">Observaciones</h2><div class="card">${esc(f.Observaciones)}</div>` : ''}
-    ${esDir() ? '<p class="note">Si ves un dato incorrecto, avisa al equipo SERVIU.</p>' : `<p class="note">Fuente: ${esc(f.Fuente_Dato || '—')}. Para corregir datos, edítalos en el Excel o en la app de escritorio.</p>`}`);
+    ${soloLec() ? (esVis() ? '' : '<p class="note">Si ves un dato incorrecto, avisa al equipo SERVIU.</p>') : `<p class="note">Fuente: ${esc(f.Fuente_Dato || '—')}. Para corregir datos, edítalos en el Excel o en la app de escritorio.</p>`}`);
 }
 
 // ---- Datos
@@ -779,24 +783,27 @@ $('#fileInput').addEventListener('change', async e => {
 async function arrancar() {
   document.body.classList.remove('gate');
   ajustarTabs();
-  DB = cargarLocal(); construir();
+  if (!esVis()) DB = cargarLocal(); construir();
   const v = location.hash.slice(1); go(VIEWS[v] ? v : 'camp', false);
-  if (esDir()) { if (typeof sincronizarDir === 'function') sincronizarDir().then(r => { if (r === 'nuevo') go(S.v, false); }); }
+  if (esVis()) { /* sin sincronización */ }
+  else if (esDir()) { if (typeof sincronizarDir === 'function') sincronizarDir().then(r => { if (r === 'nuevo') go(S.v, false); }); }
   else sincronizar().then(r => { if (r === 'nuevo') go(S.v, false); });
   if (typeof iniciarAvisos === 'function') iniciarAvisos();
 }
 function ajustarTabs() {
   const dir = esDir();
   const lbl = {camp: ['🏘', 'Campamentos'], proy: [dir ? '🏗' : '🏗', dir ? 'Zafarrancho' : 'Proyectos'], fam: ['👨‍👩‍👧', 'Familias'], sol: ['📨', 'Solicitudes'], datos: [dir ? '👤' : '📂', dir ? 'Cuenta' : 'Datos']};
-  $$('#tabs button').forEach(b => { const l = lbl[b.dataset.v]; if (l) b.innerHTML = `<i>${l[0]}</i><span>${l[1]}</span><em class="dot" hidden></em>`; });
+  $$('#tabs button').forEach(b => { if (esVis()) b.hidden = (b.dataset.v === 'sol' || b.dataset.v === 'datos'); else b.hidden = false; const l = lbl[b.dataset.v]; if (l) b.innerHTML = `<i>${l[0]}</i><span>${l[1]}</span><em class="dot" hidden></em>`; });
 }
 (async function init() {
   try {
     const [c, p, s] = await Promise.all(['campamentos', 'cnc', 'sitios'].map(n => fetch('data/' + n + '.json').then(r => r.json())));
     BASE.camps = c; BASE.cnc = p; BASE.sitios = s;
   } catch (e) { $('#view').innerHTML = '<div class="card empty">No pude cargar los datos base. Recarga la página.</div>'; return; }
-  ROL = ls('tome_rol');
+  const kv = ((location.hash.match(/^#v=([A-Za-z0-9_-]{20,})/) || [])[1]) || sessionStorage.getItem('tome_vis_k');
+  if (kv && typeof entrarVisita === 'function') await entrarVisita(kv);
+  else { ROL = ls('tome_rol');
   if (ROL !== 'admin' && ROL !== 'dir') { ROL = null; if (typeof mostrarGate === 'function') mostrarGate(); else { ROL = 'admin'; await arrancar(); } }
-  else await arrancar();
+  else await arrancar(); }
   if ('serviceWorker' in navigator && /^https:|^http:\/\/localhost/.test(location.href)) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

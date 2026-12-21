@@ -133,3 +133,6 @@ table.t tr.tot td{font-weight:700;background:#f1f5fa}
 .dlgbox textarea{display:block;width:100%;margin-top:4px;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;font-size:16px}
 .btn:disabled{opacity:.45}
 .gatelogo{border-radius:14px;box-shadow:0 1px 4px rgba(16,24,40,.12)}
+
+.vismode #btnDatos{display:none}
+.tabs button[hidden]{display:none}
